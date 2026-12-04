@@ -1,0 +1,166 @@
+import hashlib
+import re
+from datetime import date, datetime
+from pathlib import Path
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile
+from fastapi.encoders import jsonable_encoder
+from postgrest.exceptions import APIError
+from pydantic import BaseModel, Field
+
+from app.auth import CurrentUser, get_current_user
+from app.database import user_client
+from app.parser import parse_statement
+
+router = APIRouter(prefix="/api", tags=["statements & transactions"])
+
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # statements are small; this stops huge uploads eating memory
+DEMO_STATEMENT = Path(__file__).parent.parent / "demo" / "demo_statement.csv"  # from ml/generate_sample.py
+COLUMNS = (
+    "id,statement_id,txn_date,raw_narration,clean_merchant,payment_mode,txn_type,amount,balance,"
+    "category,user_corrected_category,effective_category,is_anomaly,created_at"
+)
+
+
+class StatementSummary(BaseModel):
+    statement_id: UUID
+    filename: str
+    bank_name: str | None
+    uploaded_at: datetime
+    total_credits: float
+    total_debits: float
+    parsed: int
+    inserted: int
+    duplicates_skipped: int  # already saved from an overlapping statement
+    warnings: list[str]  # rows the parser couldn't read, so nothing is silently lost
+
+
+class TransactionOut(BaseModel):
+    id: UUID
+    statement_id: UUID
+    txn_date: date
+    raw_narration: str
+    clean_merchant: str
+    payment_mode: str
+    txn_type: Literal["DEBIT", "CREDIT"]
+    amount: float  # stored as exact numeric(12,2) in Postgres
+    balance: float | None
+    category: str | None
+    user_corrected_category: str | None
+    effective_category: str | None
+    is_anomaly: bool
+    created_at: datetime
+
+
+class TransactionPage(BaseModel):
+    items: list[TransactionOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class CategoryUpdate(BaseModel):
+    category: str = Field(min_length=1, max_length=50, examples=["Food & Dining"])
+
+
+def _import(user: CurrentUser, content: bytes, filename: str, bank_name: str | None, password: str | None = None) -> dict:
+    try:
+        transactions, warnings = parse_statement(content, filename, password)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not transactions:
+        raise HTTPException(422, {"message": "No transactions found in this file", "warnings": warnings})
+    try:
+        saved = user_client(user.token).rpc("import_statement", {
+            "p_filename": filename,
+            "p_bank_name": bank_name,
+            "p_file_hash": hashlib.sha256(content).hexdigest(),
+            "p_transactions": jsonable_encoder(transactions),  # dates -> "YYYY-MM-DD"
+        }).execute()
+    except APIError as e:
+        if e.code == "23505":
+            raise HTTPException(409, "This statement has already been uploaded")
+        raise
+    return {**saved.data, "warnings": warnings}
+
+
+@router.post("/statements/upload", response_model=StatementSummary, status_code=201)
+def upload_statement(
+    file: UploadFile,
+    bank_name: str | None = Form(default=None, max_length=100, examples=["HDFC Bank"]),
+    password: str | None = Form(default=None, description="Only for password-protected PDF statements"),
+    user: CurrentUser = Depends(get_current_user),
+):
+    content = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "File too large (max 5 MB)")
+    return _import(user, content, file.filename or "", bank_name, password)
+
+
+@router.post("/demo/seed", response_model=StatementSummary, status_code=201)
+def seed_demo(user: CurrentUser = Depends(get_current_user)):
+    """Loads a synthetic 3-month HDFC-style statement (150 rows, 5 planted anomalies) into your account."""
+    try:
+        return _import(user, DEMO_STATEMENT.read_bytes(), "demo_statement.csv", "LedgerLens Demo Bank")
+    except HTTPException as e:
+        if e.status_code == 409:
+            raise HTTPException(409, "Demo data is already loaded in your account")
+        raise
+
+
+@router.get("/transactions", response_model=TransactionPage)
+def list_transactions(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    category: str | None = Query(None, max_length=50),
+    txn_type: Literal["DEBIT", "CREDIT"] | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    search: str | None = Query(None, max_length=100, description="Matches merchant or narration"),
+    user: CurrentUser = Depends(get_current_user),
+):
+    # RLS already limits rows to this user; the explicit filter lets Postgres use the (user_id, txn_date) index.
+    q = user_client(user.token).table("transactions").select(COLUMNS, count="exact").eq("user_id", user.id)
+    if category:
+        q = q.eq("effective_category", category)
+    if txn_type:
+        q = q.eq("txn_type", txn_type)
+    if start_date:
+        q = q.gte("txn_date", start_date.isoformat())
+    if end_date:
+        q = q.lte("txn_date", end_date.isoformat())
+    # Keep only plain characters: commas, brackets and quotes would change the meaning of PostgREST's or=(...) filter.
+    term = re.sub(r"[^\w\s&.@'-]", "", search or "").strip()
+    if term:
+        q = q.or_(f'clean_merchant.ilike."*{term}*",raw_narration.ilike."*{term}*"')
+    # id as the last sort key gives a stable order, so pages never repeat or skip rows.
+    q = q.order("txn_date", desc=True).order("id").range(offset, offset + limit - 1)
+    try:
+        res = q.execute()
+    except APIError as e:
+        if e.code == "PGRST103":  # offset past the last row; the message says how many rows exist
+            raise HTTPException(416, e.details)
+        raise
+    return {"items": res.data, "total": res.count or 0, "limit": limit, "offset": offset}
+
+
+@router.patch("/transactions/{txn_id}/category", response_model=TransactionOut)
+def update_category(txn_id: UUID, body: CategoryUpdate, user: CurrentUser = Depends(get_current_user)):
+    """Stores the user's choice in user_corrected_category; the model's original guess stays for training."""
+    try:
+        res = (
+            user_client(user.token).table("transactions")
+            .update({"user_corrected_category": body.category})
+            .eq("id", str(txn_id))
+            .execute()
+        )
+    except APIError as e:
+        if e.code == "23503":
+            raise HTTPException(422, f"Unknown category: {body.category}")
+        raise
+    if not res.data:
+        # Someone else's id looks exactly like a missing one: no hint that it exists.
+        raise HTTPException(404, "Transaction not found")
+    return res.data[0]

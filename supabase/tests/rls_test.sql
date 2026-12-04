@@ -1,8 +1,8 @@
 -- Run with: npx supabase test db
--- Proves user B can never read, change or forge user A's data.
+-- Proves user B can never read, change or forge user A's data, and that imports are atomic and deduplicated.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(8);
+select plan(15);
 
 insert into auth.users (id, email) values
   ('11111111-1111-1111-1111-111111111111', 'a@test.local'),
@@ -12,41 +12,76 @@ insert into auth.users (id, email) values
 set local role authenticated;
 set local request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
 
-insert into public.accounts (id, name, last4)
-  values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'A savings', '1234');
-insert into public.transactions (account_id, date, raw_narration, clean_merchant, payment_mode, type, amount, dedupe_hash)
-  values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '2026-10-01', 'UPI/418293841/SWIGGY/OKICICI', 'Swiggy', 'UPI', 'DEBIT', 250.00, 'h1');
+select is(
+  (select public.import_statement('jan.csv', 'HDFC', 'hash-jan', '[
+     {"txn_date":"2026-01-05","raw_narration":"UPI/418293841/SWIGGY/OKICICI","clean_merchant":"Swiggy","payment_mode":"UPI","txn_type":"DEBIT","amount":250,"balance":9750},
+     {"txn_date":"2026-01-06","raw_narration":"NEFT-ACME-SALARY","clean_merchant":"Acme","payment_mode":"NEFT","txn_type":"CREDIT","amount":85000,"balance":94750}
+   ]'::jsonb) - 'statement_id' - 'uploaded_at'),
+  '{"filename":"jan.csv","bank_name":"HDFC","total_credits":85000,"total_debits":250,"parsed":2,"inserted":2,"duplicates_skipped":0}'::jsonb,
+  'import saves the statement, its totals and its transactions');
 
-select is((select count(*)::int from public.transactions), 1, 'A sees their own transaction');
+select is(
+  (select public.import_statement('jan-feb.csv', 'HDFC', 'hash-janfeb', '[
+     {"txn_date":"2026-01-06","raw_narration":"NEFT-ACME-SALARY","clean_merchant":"Acme","payment_mode":"NEFT","txn_type":"CREDIT","amount":85000,"balance":94750},
+     {"txn_date":"2026-02-01","raw_narration":"ACH/NETFLIX","clean_merchant":"Netflix","payment_mode":"ACH","txn_type":"DEBIT","amount":649,"balance":94101},
+     {"txn_date":"2026-02-01","raw_narration":"ACH/NETFLIX","clean_merchant":"Netflix","payment_mode":"ACH","txn_type":"DEBIT","amount":649,"balance":93452}
+   ]'::jsonb) ->> 'inserted')::int,
+  2,
+  'overlapping statement: the repeated salary is skipped, the double Netflix charge is kept');
 
 select throws_ok(
-  $$insert into public.transactions (date, raw_narration, clean_merchant, payment_mode, type, amount, dedupe_hash)
-    values ('2026-10-02', 'x', 'X', 'UPI', 'DEBIT', -5, 'h0')$$,
-  '23514', null, 'amounts must be positive (type says the direction)');
+  $$select public.import_statement('jan-again.csv', 'HDFC', 'hash-jan', '[]'::jsonb)$$,
+  '23505', null, 'the same file cannot be imported twice');
+
+select throws_ok(
+  $$select public.import_statement('bad.csv', null, 'hash-bad', '[
+     {"txn_date":"2026-03-01","raw_narration":"ok","clean_merchant":"Ok","payment_mode":"UPI","txn_type":"DEBIT","amount":10,"balance":null},
+     {"txn_date":"2026-03-02","raw_narration":"bad","clean_merchant":"Bad","payment_mode":"UPI","txn_type":"DEBIT","amount":-5,"balance":null}
+   ]'::jsonb)$$,
+  '23514', null, 'a negative amount is rejected');
+select is((select count(*)::int from public.statements where file_hash = 'hash-bad'), 0,
+  'a failed import leaves no half-saved statement');
+
+select is((select count(*)::int from public.transactions), 4, 'A sees their own 4 transactions');
+
+update public.transactions set user_corrected_category = 'Food & Dining' where clean_merchant = 'Swiggy';
+select is((select effective_category from public.transactions where clean_merchant = 'Swiggy'), 'Food & Dining',
+  'a user correction becomes the effective category');
+
+select throws_ok(
+  $$update public.transactions set user_corrected_category = 'Not A Category' where clean_merchant = 'Swiggy'$$,
+  '23503', null, 'unknown categories are rejected');
+
+select throws_ok(
+  $$update public.transactions set amount = 1$$,
+  '42501', null, 'users cannot rewrite amounts, only categories');
+
+select set_config('test.a_statement', (select id::text from public.statements where file_hash = 'hash-jan'), true);
 
 -- act as user B
 set local request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
 
 select is((select count(*)::int from public.transactions), 0, 'B cannot see A''s transactions');
-select is((select count(*)::int from public.accounts), 0, 'B cannot see A''s accounts');
+select is((select count(*)::int from public.statements), 0, 'B cannot see A''s statements');
 
 select throws_ok(
-  $$insert into public.transactions (user_id, date, raw_narration, clean_merchant, payment_mode, type, amount, dedupe_hash)
-    values ('11111111-1111-1111-1111-111111111111', '2026-10-02', 'forged', 'Forged', 'UPI', 'DEBIT', 1, 'h2')$$,
-  '42501', null, 'B cannot insert a transaction as A');
+  $$insert into public.statements (user_id, filename, file_hash)
+    values ('11111111-1111-1111-1111-111111111111', 'forged.csv', 'x')$$,
+  '42501', null, 'B cannot create a statement as A');
 
 select throws_ok(
-  $$insert into public.transactions (account_id, date, raw_narration, clean_merchant, payment_mode, type, amount, dedupe_hash)
-    values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '2026-10-02', 'wrong account', 'X', 'UPI', 'DEBIT', 1, 'h3')$$,
-  '23503', null, 'B cannot attach a transaction to A''s account');
+  $$insert into public.transactions (statement_id, txn_date, raw_narration, clean_merchant, payment_mode, txn_type, amount)
+    values (current_setting('test.a_statement')::uuid, '2026-10-02', 'sneaky', 'X', 'UPI', 'DEBIT', 1)$$,
+  '23503', null, 'B cannot attach a transaction to A''s statement, even knowing its id');
 
-update public.transactions set amount = 1;
+update public.transactions set user_corrected_category = 'Other';
 delete from public.transactions;
 
--- back to A: their row must be untouched
+-- back to A: their rows must be untouched
 set local request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
-select is((select amount from public.transactions where dedupe_hash = 'h1'), 250.00::numeric, 'B''s update did not change A''s row');
-select is((select count(*)::int from public.transactions), 1, 'B''s delete did not remove A''s row');
+select is((select effective_category from public.transactions where clean_merchant = 'Swiggy'), 'Food & Dining',
+  'B''s update did not change A''s row');
+select is((select count(*)::int from public.transactions), 4, 'B''s delete did not remove A''s rows');
 
 select * from finish();
 rollback;

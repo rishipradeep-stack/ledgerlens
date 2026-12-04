@@ -6,14 +6,14 @@ import { supabase } from "@/lib/supabase";
 
 type Txn = {
   id: string;
-  date: string;
+  txn_date: string;
   raw_narration: string;
   clean_merchant: string;
   payment_mode: string;
-  type: "DEBIT" | "CREDIT";
+  txn_type: "DEBIT" | "CREDIT";
   amount: number;
   balance: number | null;
-  category: { name: string } | null;
+  effective_category: string | null;
 };
 
 const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
@@ -32,7 +32,7 @@ export default function TransactionsPage() {
         headers: { Authorization: `Bearer ${data.session.access_token}` },
       });
       if (!res.ok) return setError(`API error ${res.status}`);
-      setTxns(await res.json());
+      setTxns((await res.json()).items);
     })().catch((e) => setError(String(e)));
   }, [router]);
 
@@ -55,7 +55,7 @@ export default function TransactionsPage() {
         </p>
       )}
       {!txns && !error && <p>Loading…</p>}
-      {txns?.length === 0 && <p>No transactions yet. Upload a statement to get started.</p>}
+      {txns?.length === 0 && <p>No transactions yet. Upload a statement, or load the demo data with POST /api/demo/seed.</p>}
       {txns && txns.length > 0 && (
         <table className="w-full text-left text-sm">
           <thead>
@@ -70,12 +70,12 @@ export default function TransactionsPage() {
           <tbody>
             {txns.map((t) => (
               <tr key={t.id} className="border-b">
-                <td className="py-2">{t.date}</td>
+                <td className="py-2">{t.txn_date}</td>
                 <td title={t.raw_narration}>{t.clean_merchant}</td>
                 <td>{t.payment_mode}</td>
-                <td>{t.category?.name ?? "Uncategorised"}</td>
-                <td className={`text-right ${t.type === "CREDIT" ? "text-green-700" : ""}`}>
-                  {t.type === "CREDIT" ? "+" : "−"}
+                <td>{t.effective_category ?? "Uncategorised"}</td>
+                <td className={`text-right ${t.txn_type === "CREDIT" ? "text-green-700" : ""}`}>
+                  {t.txn_type === "CREDIT" ? "+" : "−"}
                   {inr.format(t.amount)}
                 </td>
               </tr>

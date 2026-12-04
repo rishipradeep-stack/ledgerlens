@@ -16,7 +16,15 @@ supabase/   Postgres migrations, row-level security, database tests
 
 ## How data access works
 
-The browser signs in with Supabase Auth and sends its access token to the API. The API forwards that token to Postgres, where **row-level security** guarantees each user only sees their own rows. The API never uses the service-role key, so a bug in it can't leak another user's data. `supabase/tests/rls_test.sql` proves this.
+The browser signs in with Supabase Auth and sends its access token to the API. `api/app/auth.py` checks the token with Supabase Auth, then every query runs **as that user**, so Postgres **row-level security** guarantees each user only sees their own rows. The API never holds the service-role key, so a bug in it can't leak another user's data. `supabase/tests/rls_test.sql` and `api/tests/test_integration.py` prove this.
+
+| Table | Holds |
+|---|---|
+| `statements` | one row per uploaded file: name, bank, totals, file hash (the same file can't be imported twice) |
+| `transactions` | parsed rows; `category` = model's guess, `user_corrected_category` = the user's fix, `effective_category` = what's shown |
+| `categories` | the fixed category list |
+
+A statement and its transactions are saved by one Postgres function (`import_statement`), so an upload is all-or-nothing. Overlapping statements don't create duplicates: each transaction has a `dedupe_hash`.
 
 ## Run it locally
 
@@ -24,7 +32,8 @@ Needs: Node 20+, Python 3.12+, Docker Desktop (running).
 
 ```bash
 # 1. database + auth (first run downloads Docker images)
-npx supabase start          # prints the API URL and publishable/anon key
+npx supabase start          # prints the API URL and anon key
+npx supabase db reset       # applies supabase/migrations (re-run after schema changes)
 npx supabase test db        # RLS tests
 
 # 2. API
@@ -32,9 +41,9 @@ cd api
 python -m venv .venv
 .venv\Scripts\activate      # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env        # paste the key from `npx supabase status`
-uvicorn app.main:app --reload --env-file .env
-python -m pytest -q
+cp .env.example .env        # paste ANON_KEY from `npx supabase status`
+uvicorn app.main:app --reload
+python -m pytest -q         # end-to-end tests run too while Supabase is up
 
 # 3. web (new terminal)
 cd web
@@ -49,7 +58,16 @@ Synthetic statement + ground-truth labels (never use other people's real stateme
 python ml/generate_sample.py   # ml/data/sample_statement.csv + sample_labels.csv, 150 rows, 5 anomalies
 ```
 
-Try the parser: start the API, open http://localhost:8000/docs, pick `POST /api/parse-statement`, **Try it out**, upload `ml/data/sample_statement.csv` (or a CSV/PDF statement, with its password if it has one).
+Try the API in Swagger:
+
+1. `cd api` then `python scripts/dev_token.py` prints an access token for a local test user.
+2. Open http://localhost:8000/docs, click **Authorize**, paste the token.
+3. `POST /api/demo/seed` loads 150 demo transactions into your account.
+4. `GET /api/transactions` with `limit`, `offset`, `category`, `txn_type`, `start_date`, `end_date`, `search`.
+5. `PATCH /api/transactions/{id}/category` with `{"category": "Food & Dining"}`.
+6. `POST /api/statements/upload` for your own CSV/PDF (`POST /api/parse-statement` previews without saving).
+
+`python scripts/dev_token.py other` gives a second user, to see that they can't read the first one's data.
 
 | Parser on the 150-row sample | Result |
 |---|---|

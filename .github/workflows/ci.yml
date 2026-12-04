@@ -37,6 +37,7 @@ jobs:
       - run: npm run lint
       - run: npm run build
 
+  # Real Postgres + Auth + PostgREST: database RLS tests, then the API end-to-end tests.
   db:
     runs-on: ubuntu-latest
     steps:
@@ -44,5 +45,14 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: latest
-      - run: supabase db start
+      - run: supabase start -x realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
       - run: supabase test db
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r api/requirements.txt
+      - name: API end-to-end tests
+        working-directory: api
+        run: |
+          eval "$(supabase status -o env)"
+          SUPABASE_URL="$API_URL" SUPABASE_ANON_KEY="$ANON_KEY" python -m pytest -q tests/test_integration.py

@@ -3,6 +3,7 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 
+from app.auth import CurrentUser, get_current_user
 from app.main import app
 from app.parser import clean_merchant, parse_statement, payment_mode
 
@@ -45,23 +46,23 @@ def test_csv_with_preamble_wrapped_line_and_bad_row():
     assert len(txns) == 2
     salary, swiggy = txns
     assert salary == {
-        "date": date(2026, 1, 1),
+        "txn_date": date(2026, 1, 1),
         "raw_narration": "NEFT-CR-HDFC0000123-ACME TECH PVT LTD-SALARY",
         "clean_merchant": "Acme Tech",
         "payment_mode": "NEFT",
-        "type": "CREDIT",
+        "txn_type": "CREDIT",
         "amount": 85000.0,
         "balance": 185000.0,
     }
     assert swiggy["raw_narration"] == "UPI/418293841/SWIGGY /OKICICI"  # wrapped line merged
-    assert (swiggy["type"], swiggy["amount"], swiggy["clean_merchant"]) == ("DEBIT", 349.5, "Swiggy")
+    assert (swiggy["txn_type"], swiggy["amount"], swiggy["clean_merchant"]) == ("DEBIT", 349.5, "Swiggy")
     assert len(warnings) == 1 and "unreadable amount" in warnings[0]  # bad row reported, not silently lost
 
 
 def test_sbi_style_headers():
     csv = b"Txn Date,Value Date,Description,Ref No./Cheque No.,Debit,Credit,Balance\n05 Feb 2026,05 Feb 2026,TO TRANSFER-UPI/DR/412345678901/ZOMATO/YESB/zomato@ybl/Payment,,250.00,,9750.00\n"
     (txn,), _ = parse_statement(csv, "sbi.csv")
-    assert (txn["date"], txn["clean_merchant"], txn["amount"], txn["balance"]) == (date(2026, 2, 5), "Zomato", 250.0, 9750.0)
+    assert (txn["txn_date"], txn["clean_merchant"], txn["amount"], txn["balance"]) == (date(2026, 2, 5), "Zomato", 250.0, 9750.0)
 
 
 def test_missing_header_is_an_error():
@@ -69,12 +70,24 @@ def test_missing_header_is_an_error():
         parse_statement(b"a,b,c\n1,2,3\n", "x.csv")
 
 
-def test_endpoint_parses_csv():
+@pytest.fixture
+def signed_in():
+    app.dependency_overrides[get_current_user] = lambda: CurrentUser(id="test-user", token="test-token")
+    yield
+    app.dependency_overrides.clear()
+
+
+def test_endpoint_requires_login():
+    r = client.post("/api/parse-statement", files={"file": ("statement.csv", HDFC_CSV, "text/csv")})
+    assert r.status_code == 401
+
+
+def test_endpoint_parses_csv(signed_in):
     r = client.post("/api/parse-statement", files={"file": ("statement.csv", HDFC_CSV, "text/csv")})
     assert r.status_code == 200
     assert r.json()["count"] == 2
 
 
-def test_endpoint_rejects_other_files():
+def test_endpoint_rejects_other_files(signed_in):
     r = client.post("/api/parse-statement", files={"file": ("notes.txt", b"hello", "text/plain")})
     assert r.status_code == 400

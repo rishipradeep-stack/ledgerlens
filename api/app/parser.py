@@ -1,7 +1,7 @@
 """Parse Indian bank statements (CSV or PDF) into one standard shape.
 
 Every transaction becomes:
-    {date, raw_narration, clean_merchant, payment_mode, type, amount, balance}
+    {txn_date, raw_narration, clean_merchant, payment_mode, txn_type, amount, balance}
 """
 
 import csv
@@ -130,11 +130,11 @@ def _rows_to_transactions(rows: list[list[str]]) -> tuple[list[dict], list[str]]
         narration = " ".join(r["narration"].split())
         mode = payment_mode(narration)
         transactions.append({
-            "date": d,
+            "txn_date": d,
             "raw_narration": narration,
             "clean_merchant": clean_merchant(narration, mode),
             "payment_mode": mode,
-            "type": "DEBIT" if withdrawal else "CREDIT",
+            "txn_type": "DEBIT" if withdrawal else "CREDIT",
             "amount": withdrawal or deposit,
             "balance": balance,
         })
