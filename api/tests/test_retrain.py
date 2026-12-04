@@ -57,3 +57,11 @@ def test_force_promotes_a_worse_model(retrain, caplog):
         body, saved = retrain(0.60, force=True)
     assert (body["promoted"], body["forced"], saved) == (True, True, True)
     assert "(-0.1000), promoted (forced)" in caplog.text
+
+
+def test_only_a_promoted_model_is_uploaded_with_the_admins_token(retrain, monkeypatch):
+    uploads = []
+    monkeypatch.setattr(ml, "upload_model", lambda _path, token: uploads.append(token))
+    retrain(0.69)  # kept previous model: nothing to persist
+    retrain(0.75)
+    assert uploads == ["t"]
