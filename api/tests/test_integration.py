@@ -277,3 +277,58 @@ def test_ask_stops_slow_queries_after_3_seconds(alice, llm_writes):
     r = _ask(alice, "select count(*) as n from transactions a, transactions b, transactions c, transactions d", llm_writes)
     assert r.status_code == 422 and "3 seconds" in r.json()["detail"]["message"], r.text
     assert time.monotonic() - started < 6  # the function's own 3 s limit, not the role's 8 s default
+
+
+# --- Phase 8: bank SMS import, model transparency, delete my data ---
+
+SMS = (Path(__file__).parent / "sample_sms.txt").read_text(encoding="utf-8")
+
+
+def test_sms_preview_saves_nothing_then_import_saves_once():
+    user = _new_user()
+    preview = client.post("/api/statements/parse-sms", headers=user, json={"text": SMS})
+    assert preview.status_code == 200 and preview.json()["count"] == 9 and len(preview.json()["warnings"]) == 2
+    assert client.get("/api/transactions", headers=user).json()["total"] == 0
+
+    r = client.post("/api/statements/import-sms", headers=user, json={"text": SMS, "bank_name": "Mixed"})
+    assert r.status_code == 201, r.text
+    assert (r.json()["inserted"], r.json()["filename"], r.json()["bank_name"]) == (9, "Bank SMS (9 alerts)", "Mixed")
+    rows = client.get("/api/transactions", headers=user).json()["items"]
+    assert {t["clean_merchant"]: t["effective_category"] for t in rows}["Swiggy"] == "Food & Dining"
+    assert all(t["prediction_source"] for t in rows)
+
+    # the same paste again, even re-spaced, is refused; a paste that overlaps skips what's already saved
+    again = client.post("/api/statements/import-sms", headers=user, json={"text": SMS.replace("\n\n", "\n\n\n")})
+    assert again.status_code == 409 and "already been imported" in again.json()["detail"]
+    extra = "Rs.75.00 debited from A/c **1234 on 06-12-26 to VPA chaipoint@ybl (UPI Ref No 418293999)."
+    r = client.post("/api/statements/import-sms", headers=user, json={"text": SMS + "\n\n" + extra})
+    assert (r.json()["inserted"], r.json()["duplicates_skipped"]) == (1, 9)
+
+
+def test_sms_with_no_alerts():
+    user = _new_user()
+    r = client.post("/api/statements/import-sms", headers=user, json={"text": "Your OTP is 123456"})
+    assert r.status_code == 422
+    assert client.post("/api/statements/parse-sms", headers=user, json={"text": "x" * 50_001}).status_code == 422
+
+
+def test_model_info_shows_both_scores(alice):
+    info = client.get("/api/ml/model", headers=alice).json()
+    assert info["random_split_f1"] > info["macro_f1"] + 0.2  # random splits flatter the model
+    assert set(info["per_category_f1"]) >= {"Food & Dining", "Salary & Income"}
+
+
+def test_delete_my_data_removes_only_mine(alice):
+    carol = _new_user()
+    assert client.post("/api/demo/seed", headers=carol).status_code == 201
+    txn_id = client.get("/api/transactions", headers=carol, params={"limit": 1}).json()["items"][0]["id"]
+    client.patch(f"/api/transactions/{txn_id}/category", headers=carol, json={"category": "Other"})
+    alice_total = client.get("/api/transactions", headers=alice).json()["total"]
+
+    r = client.delete("/api/me/data", headers=carol)
+    assert r.status_code == 200 and r.json() == {"statements_deleted": 1, "transactions_deleted": 150}
+    assert client.get("/api/transactions", headers=carol).json()["total"] == 0
+    assert client.get("/api/transactions", headers=alice).json()["total"] == alice_total
+    assert client.delete("/api/me/data").status_code == 401
+    # the account stays usable: the demo can be loaded again
+    assert client.post("/api/demo/seed", headers=carol).status_code == 201

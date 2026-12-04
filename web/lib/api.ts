@@ -82,7 +82,17 @@ export type AskResult = {
   rows: Record<string, string | number | boolean | null>[];
 };
 
-export type ModelInfo = { kind: string; macro_f1: number; n_train: number; n_feedback: number; trained_at: string };
+export type ModelInfo = {
+  kind: string;
+  macro_f1: number; // on merchants the model never saw (grouped CV)
+  random_split_f1: number | null; // same model on a random split: inflated, for comparison
+  per_category_f1: Record<string, number> | null;
+  n_train: number;
+  n_feedback: number;
+  trained_at: string;
+};
+
+export type RetrainResult = { feedback_rows: number; previous: ModelInfo; candidate: ModelInfo; promoted: boolean; forced: boolean };
 
 export type TransactionFilters = {
   limit?: number;
@@ -185,6 +195,22 @@ export const api = {
     });
   },
 
+  parseSms(text: string) {
+    return request<ParseResult>("/api/statements/parse-sms", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+  },
+
+  importSms(text: string, bankName?: string) {
+    return request<StatementSummary>("/api/statements/import-sms", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, bank_name: bankName }),
+    });
+  },
+
   seedDemo() {
     return request<StatementSummary>("/api/demo/seed", { method: "POST" });
   },
@@ -203,5 +229,13 @@ export const api = {
 
   modelInfo() {
     return request<ModelInfo>("/api/ml/model");
+  },
+
+  deleteMyData() {
+    return request<{ statements_deleted: number; transactions_deleted: number }>("/api/me/data", { method: "DELETE" });
+  },
+
+  retrainFromFeedback() {
+    return request<RetrainResult>("/api/ml/retrain-from-feedback", { method: "POST" }); // admins only (403 otherwise)
   },
 };

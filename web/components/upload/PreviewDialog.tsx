@@ -2,17 +2,17 @@
 
 import { useEffect, useRef, useState } from "react";
 import { LoaderCircle, TriangleAlert, X } from "lucide-react";
-import { ApiError, type ParseResult } from "@/lib/api";
+import type { ParseResult } from "@/lib/api";
 import { formatDate, inrExact } from "@/lib/format";
 
 type Props = {
-  file: File;
+  name: string; // what is being imported: a file name, or "Pasted bank SMS"
   result: ParseResult;
   onCancel: () => void;
   onConfirm: (bankName?: string) => Promise<void>;
 };
 
-export default function PreviewDialog({ file, result, onCancel, onConfirm }: Props) {
+export default function PreviewDialog({ name, result, onCancel, onConfirm }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [bankName, setBankName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -36,7 +36,7 @@ export default function PreviewDialog({ file, result, onCancel, onConfirm }: Pro
     try {
       await onConfirm(bankName.trim() || undefined);
     } catch (e) {
-      setError(e instanceof ApiError && e.status === 409 ? "This statement has already been uploaded." : e instanceof Error ? e.message : String(e));
+      setError(e instanceof Error ? e.message : String(e)); // the API's 409 says what was already imported
       setBusy(false);
     }
   }
@@ -55,7 +55,7 @@ export default function PreviewDialog({ file, result, onCancel, onConfirm }: Pro
         <header className="flex items-start justify-between gap-4 border-b border-border p-4">
           <div>
             <h2 id="preview-title" className="font-semibold">
-              Preview: {file.name}
+              Preview: {name}
             </h2>
             <p className="text-sm text-muted">Nothing is saved until you confirm.</p>
           </div>

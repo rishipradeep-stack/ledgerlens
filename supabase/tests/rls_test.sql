@@ -98,7 +98,7 @@ select throws_ok(
   '23503', null, 'B cannot attach a transaction to A''s statement, even knowing its id');
 
 update public.transactions set user_corrected_category = 'Shopping';
-delete from public.transactions;
+delete from public.statements;  -- the only DELETE users have; it cascades to transactions
 
 -- back to A: their rows must be untouched
 set local request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';

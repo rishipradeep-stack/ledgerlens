@@ -2,11 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { LogOut } from "lucide-react";
+import Link from "next/link";
+import { BrainCircuit, LogOut } from "lucide-react";
 import { api, ApiError, type StatementSummary, type SubscriptionSummary, type Transaction } from "@/lib/api";
 import { supabase } from "@/lib/supabase";
 import AnomaliesPanel from "@/components/dashboard/AnomaliesPanel";
 import AskPanel from "@/components/dashboard/AskPanel";
+import DeleteMyData from "@/components/dashboard/DeleteMyData";
 import EmptyState from "@/components/dashboard/EmptyState";
 import IncomeExpenseChart from "@/components/dashboard/IncomeExpenseChart";
 import KpiCards from "@/components/dashboard/KpiCards";
@@ -14,6 +16,7 @@ import ReviewQueue from "@/components/dashboard/ReviewQueue";
 import SpendByCategoryChart from "@/components/dashboard/SpendByCategoryChart";
 import SubscriptionsCard from "@/components/dashboard/SubscriptionsCard";
 import TransactionsTable from "@/components/transactions/TransactionsTable";
+import SmsImport from "@/components/upload/SmsImport";
 import UploadZone from "@/components/upload/UploadZone";
 
 type Notice = { kind: "ok" | "error"; text: string };
@@ -111,7 +114,26 @@ export default function Dashboard() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold">LedgerLens</h1>
         <div className="flex items-center gap-2">
-          {all && all.length > 0 && <UploadZone compact onImported={(s) => imported(s, s.filename)} onError={fail} />}
+          {all && all.length > 0 && (
+            <>
+              <SmsImport onImported={(s) => imported(s, s.filename)} onError={fail} />
+              <UploadZone compact onImported={(s) => imported(s, s.filename)} onError={fail} />
+            </>
+          )}
+          <Link href="/model" className="inline-flex items-center gap-1.5 rounded border border-border px-3 py-1.5 text-sm">
+            <BrainCircuit size={16} aria-hidden /> Model
+          </Link>
+          <DeleteMyData
+            onDeleted={(d) => {
+              setNotice({
+                kind: "ok",
+                text: `Deleted ${d.statements_deleted} statement${d.statements_deleted === 1 ? "" : "s"} and ${d.transactions_deleted} transaction${d.transactions_deleted === 1 ? "" : "s"}, with your category corrections.`,
+              });
+              setVersion((v) => v + 1);
+              reload();
+            }}
+            onError={fail}
+          />
           <button onClick={signOut} className="inline-flex items-center gap-1.5 rounded border border-border px-3 py-1.5 text-sm">
             <LogOut size={16} aria-hidden /> Sign out
           </button>

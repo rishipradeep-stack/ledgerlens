@@ -16,6 +16,7 @@ from app.ml.anomaly import detect
 from app.ml.predictor import categorize
 from app.ml.subscriptions import detect_subscriptions
 from app.parser import parse_statement
+from app.sms_parser import parse_sms, split_messages
 
 router = APIRouter(prefix="/api", tags=["statements & transactions"])
 
@@ -87,6 +88,11 @@ class SubscriptionSummary(BaseModel):
     as_of: date | None  # newest debit in your data: detection is relative to it, not to today
 
 
+class SmsPaste(BaseModel):
+    text: str = Field(min_length=1, max_length=50_000, description="One alert per line, or alerts separated by blank lines")
+    bank_name: str | None = Field(default=None, max_length=100)
+
+
 class CategoryUpdate(BaseModel):
     category: str = Field(min_length=1, max_length=50, examples=["Food & Dining"])
 
@@ -98,6 +104,12 @@ def _import(user: CurrentUser, content: bytes, filename: str, bank_name: str | N
         raise HTTPException(400, str(e)) from e
     if not transactions:
         raise HTTPException(422, {"message": "No transactions found in this file", "warnings": warnings})
+    return _save(user, transactions, warnings, filename, bank_name, hashlib.sha256(content).hexdigest())
+
+
+def _save(user: CurrentUser, transactions: list[dict], warnings: list[str], filename: str, bank_name: str | None,
+          file_hash: str, already: str = "This statement has already been uploaded") -> dict:
+    """Categorizes, flags anomalies and saves parsed rows as one statement, all as the signed-in user."""
     db = user_client(user.token)
 
     for t, (category, confidence, source) in zip(transactions, categorize(transactions), strict=True):
@@ -115,12 +127,12 @@ def _import(user: CurrentUser, content: bytes, filename: str, bank_name: str | N
         saved = db.rpc("import_statement", {
             "p_filename": filename,
             "p_bank_name": bank_name,
-            "p_file_hash": hashlib.sha256(content).hexdigest(),
+            "p_file_hash": file_hash,
             "p_transactions": jsonable_encoder(transactions),  # dates -> "YYYY-MM-DD"
         }).execute()
     except APIError as e:
         if e.code == "23505":
-            raise HTTPException(409, "This statement has already been uploaded") from e
+            raise HTTPException(409, already) from e
         raise
     return {**saved.data, "warnings": warnings}
 
@@ -136,6 +148,22 @@ def upload_statement(
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(413, "File too large (max 5 MB)")
     return _import(user, content, file.filename or "", bank_name, password)
+
+
+@router.post("/statements/import-sms", response_model=StatementSummary, status_code=201)
+def import_sms(body: SmsPaste, user: CurrentUser = Depends(statement_limit)):
+    """Saves pasted bank SMS alerts as one statement, through the same categorizer and anomaly checks as a file.
+    Pasting the exact same alerts again returns 409; alerts already saved from an overlapping paste are skipped."""
+    try:
+        transactions, warnings = parse_sms(body.text)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    if not transactions:
+        raise HTTPException(422, {"message": "None of these messages is a debit or credit alert", "warnings": warnings})
+    # Hash the messages, not the raw text, so the same paste with different spacing is still a repeat.
+    file_hash = hashlib.sha256("\n".join(split_messages(body.text)).encode()).hexdigest()
+    filename = f"Bank SMS ({len(transactions)} alert{'s' if len(transactions) != 1 else ''})"
+    return _save(user, transactions, warnings, filename, body.bank_name, file_hash, "These messages have already been imported")
 
 
 @router.post("/demo/seed", response_model=StatementSummary, status_code=201)
@@ -225,3 +253,17 @@ def update_category(txn_id: UUID, body: CategoryUpdate, user: CurrentUser = Depe
         # Someone else's id looks exactly like a missing one: no hint that it exists.
         raise HTTPException(404, "Transaction not found")
     return res.data[0]
+
+
+class DeletedData(BaseModel):
+    statements_deleted: int
+    transactions_deleted: int  # category corrections live on these rows, so they go too
+
+
+@router.delete("/me/data", response_model=DeletedData)
+def delete_my_data(user: CurrentUser = Depends(get_current_user)):
+    """Deletes every statement and transaction you own, with your category corrections (DPDP right to erasure).
+    Runs as you, so row-level security limits it to your own rows. Your account itself stays, so you can sign
+    in and start again. A shared model already retrained on your corrections keeps what it learned until the
+    next retrain, which no longer sees them."""
+    return user_client(user.token).rpc("delete_my_data").execute().data
