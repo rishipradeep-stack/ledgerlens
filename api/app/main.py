@@ -14,7 +14,7 @@ from app.ml.predictor import get_artifact
 from app.ml.train_categorizer import model_path
 from app.model_store import download_model
 from app.parser import parse_statement
-from app.routes import ml, transactions
+from app.routes import ask, ml, transactions
 from app.routes.transactions import MAX_UPLOAD_BYTES
 
 
@@ -88,6 +88,7 @@ async def security_headers(request, call_next):
 
 app.include_router(transactions.router)
 app.include_router(ml.router)
+app.include_router(ask.router)
 
 
 class ParsedTransaction(BaseModel):

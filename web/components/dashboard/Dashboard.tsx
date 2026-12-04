@@ -6,6 +6,7 @@ import { LogOut } from "lucide-react";
 import { api, ApiError, type StatementSummary, type SubscriptionSummary, type Transaction } from "@/lib/api";
 import { supabase } from "@/lib/supabase";
 import AnomaliesPanel from "@/components/dashboard/AnomaliesPanel";
+import AskPanel from "@/components/dashboard/AskPanel";
 import EmptyState from "@/components/dashboard/EmptyState";
 import IncomeExpenseChart from "@/components/dashboard/IncomeExpenseChart";
 import KpiCards from "@/components/dashboard/KpiCards";
@@ -155,6 +156,7 @@ export default function Dashboard() {
       {all && all.length > 0 && (
         <>
           <KpiCards transactions={all} />
+          <AskPanel onAuthError={fail} />
           <div className="grid gap-6 lg:grid-cols-2">
             <SpendByCategoryChart
               transactions={all}

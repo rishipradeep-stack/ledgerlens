@@ -12,6 +12,15 @@ Bank-statement intelligence for Indian users. Upload a CSV or PDF statement and 
   1. **Rules:** known brands (debits only) and exact keywords such as SALARY, RENT or ATM settle the category at 0.99 confidence.
   2. **ML:** for anything else, TF-IDF (words + character n-grams) feeding a calibrated LinearSVC gives a category with a 0–1 confidence.
   3. **Local LLM (optional):** guesses under 65% confidence go to a local Ollama model in batches of 20. The reply is constrained by a JSON schema to the 7 category names. If Ollama is off, slow or gives an odd answer, the ML guess stays.
+- **Ask your money:** type a question ("Top 5 merchants by total spend") and a local Ollama model writes one SQL `SELECT`. The answer comes back as a number, a bar or pie chart, or a table, with a **Show Generated SQL** toggle. The model sees only the table layout and your question, never your rows, and the answer sentence is built from the query results, not written by the model. The query passes six guards before and while it runs:
+  1. Python checks it with `sqlparse`.
+  2. The database function `execute_readonly_user_query` checks it again, since anyone with a token can call that function directly. It allows one SELECT only, with no `;`, no comments and an allowlist of functions. The allowlist blocks `set_config()`, which could otherwise forge the JWT claims RLS relies on.
+  3. An `EXPLAIN` plan check allows only the `transactions` and `statements` tables.
+  4. A read-only transaction stops any write.
+  5. A 3 s timeout stops slow queries.
+  6. Results are capped at 100 rows.
+
+  RLS still applies to every row, because the query runs as you.
 - **Recurring subscriptions:** finds charges from the same merchant, within 10% of the same amount, billed on about the same date every month or year for 3+ charges. The dashboard card shows each one, its next expected date, and the total monthly and yearly cost. A double charge in one cycle doesn't hide a subscription; same-priced purchases on drifting dates don't count.
 - **Anomaly detection:** same-day duplicate charges, and spending spikes found by a per-user Isolation Forest (z-score below 20 debits). A spike is flagged only if it's at least 3x your median for that category, so one big purchase can't hide itself. Recurring payments are never flagged as spikes.
 - **Active-learning corrections:** a review queue shows every row the model is under 65% sure about. Press 1–7 to pick a category, Enter to accept the guess, S to skip. Each correction is kept next to the model's original guess. An admin can retrain on everyone's corrections, and the new model replaces the old one only if it scores at least as well.
@@ -24,7 +33,7 @@ flowchart LR
     B([Browser]) --> W["Next.js 16 web app<br/>React 19 · Tailwind 4 · Recharts<br/>localhost:3000"]
     W -- "email + password sign-in" --> AUTH
     W -- "REST, Authorization: Bearer JWT" --> API["FastAPI · localhost:8000<br/>parser · rules → TF-IDF + LinearSVC → LLM<br/>Isolation Forest · subscriptions"]
-    API -. "optional: unsure narrations only" .-> OL["Ollama · localhost:11434<br/>OpenAI-compatible API"]
+    API -. "optional: unsure narrations, and SQL for Ask (schema + question only)" .-> OL["Ollama · localhost:11434<br/>OpenAI-compatible API"]
     API -- "verify JWT locally (JWKS, cached)" --> AUTH
     API -- "every query runs as the signed-in user" --> PG
     API -. "cloud only: signed model file" .-> ST
@@ -209,7 +218,7 @@ Prefer an activated venv? Run `source .venv/bin/activate` (macOS/Linux) or `.ven
    update auth.users set raw_app_meta_data = raw_app_meta_data || '{"role": "admin"}' where email = 'you@example.com';
    ```
 
-**Optional: local LLM tier.** Install [Ollama](https://ollama.com), run `ollama pull qwen3:8b` (or `llama3.2` on smaller machines), then set `OLLAMA_MODEL=qwen3:8b` in `api/.env` and restart the API. New imports send only the model's unsure rows to it; the dashboard's ML/LLM pills show which tier chose each category. Leave `OLLAMA_MODEL` empty to turn it off. `OLLAMA_BASE_URL` defaults to `http://localhost:11434/v1`. If you point it at another machine, narrations leave yours.
+**Optional: local LLM tier.** Install [Ollama](https://ollama.com), run `ollama pull qwen3:8b` (or `llama3.2` on smaller machines), then set `OLLAMA_MODEL=qwen3:8b` in `api/.env` and restart the API. New imports send only the model's unsure rows to it, and the dashboard's ML/LLM pills show which tier chose each category. The same model powers **Ask your money**, which answers with a setup hint until `OLLAMA_MODEL` is set. Leave `OLLAMA_MODEL` empty to turn it off. `OLLAMA_BASE_URL` defaults to `http://localhost:11434/v1`. If you point it at another machine, narrations leave yours.
 
 **To try the API in Swagger without the web app:**
 1. From `api/`, run `.venv\Scripts\python scripts\dev_token.py` (macOS/Linux: `.venv/bin/python scripts/dev_token.py`). It prints an access token for a local test user; add `other` to the command for a second user.
@@ -219,8 +228,8 @@ Prefer an activated venv? Run `source .venv/bin/activate` (macOS/Linux) or `.ven
 
 | Suite | Command | Covers |
 |---|---|---|
-| Database | `npx supabase test db` | RLS isolation, atomic and deduplicated imports, model-bucket permissions, prediction source (31 pgTAP checks) |
-| API | `.venv\Scripts\python -m pytest -q` (from `api/`) | parser, brand normalizer, rule/ML/LLM cascade (Ollama mocked, including offline), subscriptions, anomalies, retrain guardrail, CORS, rate limits, body cap, end-to-end tests against local Supabase |
+| Database | `npx supabase test db` | RLS isolation, atomic and deduplicated imports, model-bucket permissions, prediction source, and the Ask-your-money guardrails attacked directly (50 pgTAP checks) |
+| API | `.venv\Scripts\python -m pytest -q` (from `api/`) | parser, brand normalizer, rule/ML/LLM cascade (Ollama mocked, including offline), subscriptions, Ask-your-money SQL guard (destructive SQL blocked with 422, per-user isolation, 3 s timeout), anomalies, retrain guardrail, CORS, rate limits, body cap, end-to-end tests against local Supabase |
 | API lint | `.venv\Scripts\python -m ruff check .` | |
 | Web | `npm run lint`, `npx tsc --noEmit`, `npm run build` (from `web/`) | |
 
@@ -244,6 +253,7 @@ All routes except `/health` need `Authorization: Bearer <Supabase access token>`
 | `POST` | `/api/demo/seed` | user | Loads the 150-row demo statement with 5 planted anomalies. `409` if already loaded |
 | `GET` | `/api/transactions` | user | Your transactions, newest first, as `{items, total, limit, offset}`. Filters: `limit`, `offset`, `category`, `txn_type`, `is_anomaly`, `start_date`, `end_date`, `search` |
 | `PATCH` | `/api/transactions/{txn_id}/category` | user | Body `{"category": "Food & Dining"}`. Stored as `user_corrected_category`; the model's guess is kept for retraining |
+| `POST` | `/api/ask` | user, 10/min | `{"question": "..."}` → `{question, answer, title, sql, chart_type, unit, rows}`. `chart_type` is `metric`, `bar_chart`, `pie_chart` or `table`; `rows` holds at most 100. Returns `422` with `{message, sql}` when the generated query is blocked, fails or takes over 3 s, and `503` when no local LLM is set up |
 | `GET` | `/api/subscriptions` | user | Recurring charges in your debits, as `{subscriptions, monthly_total, annual_total, as_of}`. Each one has merchant, cadence, typical amount, monthly/annual cost, last and next expected charge |
 | `POST` | `/api/ml/predict` | user, 30/min | Runs the 3-tier cascade on up to 100 narrations (`{"transactions": [{"raw_narration": "...", "txn_type": "DEBIT"}]}`) without saving. Each result has `category`, `confidence` (`null` for LLM answers) and `source` (`rule`, `ml` or `llm`) |
 | `GET` | `/api/ml/model` | user | The current model: kind, macro F1, training rows, feedback rows, trained at |
@@ -262,6 +272,7 @@ All routes except `/health` need `Authorization: Bearer <Supabase access token>`
 ## Known limits
 
 - Unfamiliar merchant names are the main source of wrong categories (see the 0.66 above); corrections plus retraining are the fix.
+- Ask your money is only as good as the local model's SQL. Small models sometimes write a query that's blocked or fails; you get a `422` with the query shown and can rephrase. There is no automatic retry. "This month" means the month of your newest transaction.
 - An LLM answer has no calibrated confidence, so those rows stay in the review queue until you confirm them. On a CPU-only machine an 8B model can add tens of seconds to an import.
 - Subscriptions need 3 charges on schedule: 3 months of statements for a monthly one, 2+ years for a yearly one. Detection is relative to your newest debit, not today, and reads at most your newest 1,000 debits.
 - Rate-limit counters live in the API process: fine for one instance, but they reset on restart.

@@ -10,6 +10,7 @@ pdfplumber>=0.11
 pytest>=8
 ruff>=0.17  # lint; see ruff.toml at the repo root
 python-dotenv>=1.0
+sqlparse>=0.5  # first check on LLM-written SQL (the database checks again)
 supabase>=2.34
 # exact pin: a saved model only loads safely in the scikit-learn version that trained it
 scikit-learn==1.9.1
