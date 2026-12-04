@@ -85,12 +85,20 @@ def train(feedback: list[dict] | None = None) -> dict:
     scores = {kind: f1_score(y, p, average="macro") for kind, p in preds.items()}
     best = max(scores, key=scores.get)
 
+    # Why the merchant split matters: a random split puts the same merchants in train and test, so the model
+    # "recognises" them and scores far higher than it will on merchants it has never seen.
+    tr, te = train_test_split(base, test_size=0.25, random_state=SEED, stratify=y)
+    random_f1 = f1_score(_xy(te)[1], build_pipeline(best).fit(*_xy(tr + feedback)).predict(_xy(te)[0]), average="macro")
+    per_category = f1_score(y, preds[best], average=None, labels=CATEGORIES, zero_division=0)
+
     # Final model learns from everything.
     final = build_pipeline(best).fit(*_xy(base + feedback))
     return {
         "pipeline": final,
         "kind": best,
         "macro_f1": round(float(scores[best]), 4),
+        "random_split_f1": round(float(random_f1), 4),
+        "per_category_f1": {c: round(float(f), 4) for c, f in zip(CATEGORIES, per_category, strict=True)},
         "candidates": {k: round(float(v), 4) for k, v in scores.items()},
         "report": classification_report(y, preds[best], digits=3, zero_division=0),
         "n_train": len(base) + len(feedback),
@@ -114,11 +122,7 @@ def main():
     print(f"Candidates (macro F1 on unseen merchants, 4-fold grouped CV): {artifact['candidates']}")
     print(f"Kept: {artifact['kind']}\n")
     print(artifact["report"])
-    # Why the merchant split matters: a random split lets the model "recognise" merchants it trained on.
-    base = generate(seed=SEED)
-    tr, te = train_test_split(base, test_size=0.25, random_state=SEED, stratify=[r["category"] for r in base])
-    random_f1 = f1_score(_xy(te)[1], build_pipeline(artifact["kind"]).fit(*_xy(tr)).predict(_xy(te)[0]), average="macro")
-    print(f"Same model on a RANDOM split: macro F1 {random_f1:.3f}  <- inflated by merchants seen in training\n")
+    print(f"Same model on a RANDOM split: macro F1 {artifact['random_split_f1']:.3f}  <- inflated by merchants seen in training\n")
     proba = artifact["pipeline"].predict_proba(_xy(generate(seed=SEED)[:5])[0])
     assert np.allclose(proba.sum(axis=1), 1)  # self-check: confidences are probabilities
     print(f"Saved {model_path()}")

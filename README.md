@@ -7,6 +7,7 @@ Bank-statement intelligence for Indian users. Upload a CSV or PDF statement and 
 ## Key features
 
 - **Statement parsing:** Indian bank CSV and PDF statements, including password-protected PDFs, plus UPI, NEFT, RTGS, IMPS, ACH, ATM, card and cheque narrations. Each row gets a date, raw narration, clean merchant name, payment mode, debit/credit, amount and balance. Overlapping statements don't create duplicates, and the same file can't be imported twice.
+- **Bank SMS import:** paste debit/credit alerts from HDFC, SBI, ICICI, Axis and similar banks (one per line or separated by blank lines, up to 200). Each becomes a statement-style row ([`api/app/sms_parser.py`](api/app/sms_parser.py)) and goes through the same preview, categoriser and anomaly checks as a file. OTPs and offers are skipped with a warning, never guessed. Pasting the same alerts twice is refused; overlapping pastes skip what's already saved.
 - **Merchant normalization:** about 60 Indian brands are recognised from their legal or parent names and from truncated UPI strings, so `BUNDL TECHNOLOGIES` becomes Swiggy, `ETERNAL LTD` and `ZOMATOPAY` become Zomato, and `APOLLO PHA` becomes Apollo Pharmacy ([`api/app/ml/normalizer.py`](api/app/ml/normalizer.py)).
 - **Three-tier categorisation:** the 7 categories are Food & Dining, Travel & Commute, Shopping, Bills & Utilities, Transfers & UPI, Salary & Income and Subscriptions. Each row records which tier chose its category (`prediction_source`), and the table shows it as a Rule, ML or LLM pill.
   1. **Rules:** known brands (debits only) and exact keywords such as SALARY, RENT or ATM settle the category at 0.99 confidence.
@@ -24,6 +25,8 @@ Bank-statement intelligence for Indian users. Upload a CSV or PDF statement and 
 - **Recurring subscriptions:** finds charges from the same merchant, within 10% of the same amount, billed on about the same date every month or year for 3+ charges. The dashboard card shows each one, its next expected date, and the total monthly and yearly cost. A double charge in one cycle doesn't hide a subscription; same-priced purchases on drifting dates don't count.
 - **Anomaly detection:** same-day duplicate charges, and spending spikes found by a per-user Isolation Forest (z-score below 20 debits). A spike is flagged only if it's at least 3x your median for that category, so one big purchase can't hide itself. Recurring payments are never flagged as spikes.
 - **Active-learning corrections:** a review queue shows every row the model is under 65% sure about. Press 1–7 to pick a category, Enter to accept the guess, S to skip. Each correction is kept next to the model's original guess. An admin can retrain on everyone's corrections, and the new model replaces the old one only if it scores at least as well.
+- **Model transparency page (`/model`):** the honest score next to the flattering one (0.66 macro F1 on unseen merchants vs 0.95 on a random split), F1 per category, and how many of your transactions each tier (rule, ML, LLM) decided. Admins get a **Retrain from user corrections** button.
+- **Delete my data (DPDP-ready):** **Delete my data** in the header, confirmed by typing DELETE, removes every statement and transaction you own, with your category corrections. It runs as you through `delete_my_data()`, so RLS limits it to your rows. Your sign-in stays. Users can't delete single transactions, so statement totals never go stale.
 - **Analytics dashboard:** income, spend, net savings and flagged count in INR (`en-IN` grouping), plus monthly spend by category (click a bar to filter) and income vs spend. A transactions table has search and filters kept in the URL and inline category editing. Uploads are two-step: parse and preview first, then **Confirm & import**.
 
 ## Architecture
@@ -228,8 +231,8 @@ Prefer an activated venv? Run `source .venv/bin/activate` (macOS/Linux) or `.ven
 
 | Suite | Command | Covers |
 |---|---|---|
-| Database | `npx supabase test db` | RLS isolation, atomic and deduplicated imports, model-bucket permissions, prediction source, and the Ask-your-money guardrails attacked directly (50 pgTAP checks) |
-| API | `.venv\Scripts\python -m pytest -q` (from `api/`) | parser, brand normalizer, rule/ML/LLM cascade (Ollama mocked, including offline), subscriptions, Ask-your-money SQL guard (destructive SQL blocked with 422, per-user isolation, 3 s timeout), anomalies, retrain guardrail, CORS, rate limits, body cap, end-to-end tests against local Supabase |
+| Database | `npx supabase test db` | RLS isolation, atomic and deduplicated imports, model-bucket permissions, prediction source, the Ask-your-money guardrails attacked directly, and delete-my-data isolation (59 pgTAP checks) |
+| API | `.venv\Scripts\python -m pytest -q` (from `api/`) | parser, bank SMS parser (4 banks, skipped OTPs/offers, repeat pastes), delete-my-data, brand normalizer, rule/ML/LLM cascade (Ollama mocked, including offline), subscriptions, Ask-your-money SQL guard (destructive SQL blocked with 422, per-user isolation, 3 s timeout), anomalies, retrain guardrail, CORS, rate limits, body cap, end-to-end tests against local Supabase |
 | API lint | `.venv\Scripts\python -m ruff check .` | |
 | Web | `npm run lint`, `npx tsc --noEmit`, `npm run build` (from `web/`) | |
 
@@ -250,16 +253,19 @@ All routes except `/health` need `Authorization: Bearer <Supabase access token>`
 | `GET`, `HEAD` | `/health` | public | Liveness check: `{"status": "ok"}` |
 | `POST` | `/api/parse-statement` | user, 10/min* | Parses a CSV/PDF (multipart `file`, optional `password`, max 5 MB) and returns the rows and warnings. **Saves nothing** (the preview step) |
 | `POST` | `/api/statements/upload` | user, 10/min* | Parses, categorises, flags anomalies, and saves the statement and its transactions in one transaction (optional `bank_name`). `409` if the same file was already imported |
+| `POST` | `/api/statements/parse-sms` | user, 10/min* | `{"text": "..."}` (pasted SMS alerts, max 50,000 characters) → the same rows and warnings as `parse-statement`. **Saves nothing** |
+| `POST` | `/api/statements/import-sms` | user, 10/min* | `{"text": "...", "bank_name": null}` → saved like an upload. `409` if the same alerts were already imported, `422` if none is a debit/credit alert |
+| `DELETE` | `/api/me/data` | user | Deletes all your statements and transactions, with your corrections → `{statements_deleted, transactions_deleted}`. Your account stays |
 | `POST` | `/api/demo/seed` | user | Loads the 150-row demo statement with 5 planted anomalies. `409` if already loaded |
 | `GET` | `/api/transactions` | user | Your transactions, newest first, as `{items, total, limit, offset}`. Filters: `limit`, `offset`, `category`, `txn_type`, `is_anomaly`, `start_date`, `end_date`, `search` |
 | `PATCH` | `/api/transactions/{txn_id}/category` | user | Body `{"category": "Food & Dining"}`. Stored as `user_corrected_category`; the model's guess is kept for retraining |
 | `POST` | `/api/ask` | user, 10/min | `{"question": "..."}` → `{question, answer, title, sql, chart_type, unit, rows}`. `chart_type` is `metric`, `bar_chart`, `pie_chart` or `table`; `rows` holds at most 100. Returns `422` with `{message, sql}` when the generated query is blocked, fails or takes over 3 s, and `503` when no local LLM is set up |
 | `GET` | `/api/subscriptions` | user | Recurring charges in your debits, as `{subscriptions, monthly_total, annual_total, as_of}`. Each one has merchant, cadence, typical amount, monthly/annual cost, last and next expected charge |
 | `POST` | `/api/ml/predict` | user, 30/min | Runs the 3-tier cascade on up to 100 narrations (`{"transactions": [{"raw_narration": "...", "txn_type": "DEBIT"}]}`) without saving. Each result has `category`, `confidence` (`null` for LLM answers) and `source` (`rule`, `ml` or `llm`) |
-| `GET` | `/api/ml/model` | user | The current model: kind, macro F1, training rows, feedback rows, trained at |
+| `GET` | `/api/ml/model` | user | The current model: kind, macro F1 on unseen merchants, `random_split_f1` for comparison, `per_category_f1`, training rows, feedback rows, trained at |
 | `POST` | `/api/ml/retrain-from-feedback` | **admin** | Retrains on synthetic data plus every user's corrections. Promotes the new model only if its macro F1 doesn't drop (`?force=true` overrides); before/after scores are logged |
 
-\* `parse-statement` and `statements/upload` share one budget of 10 calls a minute per user, because a normal upload uses both. Going over returns `429` with `Retry-After`.
+\* `parse-statement`, `statements/upload` and the two SMS routes share one budget of 10 calls a minute per user, because a normal upload uses both. Going over returns `429` with `Retry-After`.
 
 ## Deploying to the cloud (later)
 
@@ -272,6 +278,8 @@ All routes except `/health` need `Authorization: Bearer <Supabase access token>`
 ## Known limits
 
 - Unfamiliar merchant names are the main source of wrong categories (see the 0.66 above); corrections plus retraining are the fix.
+- The SMS parser reads common alert wording, not every bank's template. An alert it can't read is listed as skipped in the preview, never imported with a guessed amount or date. Two-digit years are read as 20xx.
+- Deleting your data can't take back what a shared model already learned from your corrections; the next retrain no longer sees them.
 - Ask your money is only as good as the local model's SQL. Small models sometimes write a query that's blocked or fails; you get a `422` with the query shown and can rephrase. There is no automatic retry. "This month" means the month of your newest transaction.
 - An LLM answer has no calibrated confidence, so those rows stay in the review queue until you confirm them. On a CPU-only machine an 8B model can add tens of seconds to an import.
 - Subscriptions need 3 charges on schedule: 3 months of statements for a monthly one, 2+ years for a yearly one. Detection is relative to your newest debit, not today, and reads at most your newest 1,000 debits.

@@ -15,7 +15,8 @@ from app.ml.train_categorizer import model_path
 from app.model_store import download_model
 from app.parser import parse_statement
 from app.routes import ask, ml, transactions
-from app.routes.transactions import MAX_UPLOAD_BYTES
+from app.routes.transactions import MAX_UPLOAD_BYTES, SmsPaste
+from app.sms_parser import parse_sms
 
 
 @asynccontextmanager
@@ -125,6 +126,17 @@ def parse_statement_endpoint(
         raise HTTPException(status_code=413, detail=TOO_LARGE)
     try:
         transactions, warnings = parse_statement(content, file.filename or "", password)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"count": len(transactions), "transactions": transactions, "warnings": warnings}
+
+
+@app.post("/api/statements/parse-sms", response_model=ParseResult, tags=["statements & transactions"])
+def parse_sms_endpoint(body: SmsPaste, _user: CurrentUser = Depends(statement_limit)):
+    """Preview only: reads pasted bank SMS alerts (HDFC, SBI, ICICI, Axis...) and returns the rows without saving.
+    OTPs, offers and anything else that isn't a debit/credit alert come back as warnings."""
+    try:
+        transactions, warnings = parse_sms(body.text)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     return {"count": len(transactions), "transactions": transactions, "warnings": warnings}

@@ -35,6 +35,8 @@ class Prediction(BaseModel):
 class ModelInfo(BaseModel):
     kind: str
     macro_f1: float  # on merchants the model never saw (grouped cross-validation)
+    random_split_f1: float | None = None  # same model on a random split: inflated, shown for comparison
+    per_category_f1: dict[str, float] | None = None  # grouped-CV F1 per category
     n_train: int
     n_feedback: int
     trained_at: str
@@ -49,7 +51,7 @@ class RetrainResult(BaseModel):
 
 
 def _info(artifact: dict) -> dict:
-    return {k: artifact[k] for k in ModelInfo.model_fields}
+    return {k: artifact.get(k) for k in ModelInfo.model_fields}
 
 
 @router.post("/predict", response_model=list[Prediction])

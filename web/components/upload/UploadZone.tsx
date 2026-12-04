@@ -56,7 +56,7 @@ export default function UploadZone({ compact, onImported, onError }: Props) {
 
   const dialog = preview && (
     <PreviewDialog
-      file={preview.file}
+      name={preview.file.name}
       result={preview.result}
       onCancel={() => setPreview(null)}
       onConfirm={async (bankName) => {

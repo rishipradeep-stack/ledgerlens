@@ -24,7 +24,9 @@ def get_artifact() -> dict:
         if mtime is None or mtime != _loaded["mtime"]:
             # Only ever load a file this app wrote itself: unpickling runs code.
             artifact = joblib.load(path) if mtime is not None else None
-            if artifact is None or artifact["sklearn_version"] != sklearn.__version__:
+            # Also rebuild a pre-metrics model, unless it learned from user corrections (kept; metrics show as null).
+            stale = artifact is not None and "per_category_f1" not in artifact and not artifact["n_feedback"]
+            if artifact is None or stale or artifact["sklearn_version"] != sklearn.__version__:
                 artifact = train()
                 save(artifact)
             _loaded.update(mtime=path.stat().st_mtime, artifact=artifact)
