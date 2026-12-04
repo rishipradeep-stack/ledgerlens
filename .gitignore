@@ -1,0 +1,16 @@
+# secrets
+.env
+.env.local
+
+# python
+.venv/
+__pycache__/
+.pytest_cache/
+
+# data: never commit real statements or generated datasets
+ml/data/
+*.pdf
+
+# supabase local state
+supabase/.temp/
+supabase/.branches/

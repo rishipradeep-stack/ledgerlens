@@ -1,0 +1,5 @@
+fastapi[standard]>=0.115
+httpx>=0.27
+pandas>=2.2
+pdfplumber>=0.11
+pytest>=8
