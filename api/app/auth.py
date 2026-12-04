@@ -1,3 +1,6 @@
+import threading
+import time
+from collections import defaultdict, deque
 from dataclasses import dataclass
 
 from fastapi import Depends, HTTPException
@@ -39,3 +42,28 @@ def require_admin(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
     if not user.is_admin:
         raise HTTPException(403, "Admins only")
     return user
+
+
+def rate_limit(max_calls: int, per_seconds: float):
+    """A dependency allowing each user max_calls per sliding window, so one account can't hog the CPU.
+    shortcut: counts live in this process (one Render instance, reset on deploy); use Redis/Postgres when scaling out."""
+    calls: dict[str, deque[float]] = defaultdict(deque)
+    lock = threading.Lock()  # sync dependencies run in a thread pool
+
+    def check(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+        now = time.monotonic()
+        with lock:
+            window = calls[user.id]
+            while window and window[0] <= now - per_seconds:
+                window.popleft()
+            if len(window) >= max_calls:
+                retry_after = int(window[0] + per_seconds - now) + 1
+                raise HTTPException(429, "Too many requests, please wait a minute", headers={"Retry-After": str(retry_after)})
+            window.append(now)
+        return user
+
+    return check
+
+
+statement_limit = rate_limit(10, 60)  # shared by preview + upload: a statement takes both calls
+predict_limit = rate_limit(30, 60)  # up to 100 narrations per call

@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.auth import CurrentUser, get_current_user, require_admin
+from app.auth import CurrentUser, get_current_user, predict_limit, require_admin
 from app.database import user_client
 from app.ml.predictor import categorize, get_artifact
 from app.ml.train_categorizer import model_path, save, train
@@ -52,7 +52,7 @@ def _info(artifact: dict) -> dict:
 
 
 @router.post("/predict", response_model=list[Prediction])
-def predict(body: PredictRequest, _user: CurrentUser = Depends(get_current_user)):
+def predict(body: PredictRequest, _user: CurrentUser = Depends(predict_limit)):
     """Try the categorizer on any narration without saving anything."""
     rows = [t.model_dump() for t in body.transactions]
     return [{"raw_narration": r["raw_narration"], "category": c, "confidence": p} for r, (c, p) in zip(rows, categorize(rows), strict=True)]
