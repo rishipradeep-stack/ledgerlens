@@ -1,8 +1,8 @@
-# Deploying LedgerLens (Phase 5)
+# Deploying LedgerLens to the cloud
 
-Free tier only: **Supabase Cloud** (database + auth + storage), **Render** (FastAPI, `api/`), **Vercel** (Next.js, `web/`). The API only ever holds the public anon/publishable key; there is no `service_role` or `sb_secret_` key anywhere.
+Free tier only: **Supabase Cloud** (database + auth + storage), **Render** (FastAPI, `api/`), **Vercel** (Next.js, `web/`). The API only ever holds the public anon/publishable key; there is no `service_role` or `sb_secret_` key anywhere. For running everything locally, see the [README](README.md).
 
-Already in the code on branch `phase-4-frontend` (Phase 5 is merged into it):
+Already in the code on `main`:
 - CORS reads `ALLOWED_ORIGINS` (exact origins, comma-separated; `*` stops startup).
 - `/health` answers `GET` and `HEAD`.
 - Retrained models persist to a private Storage bucket: `api/app/model_store.py` and `supabase/migrations/20261207000000_models_bucket.sql`.
@@ -16,8 +16,9 @@ Already in the code on branch `phase-4-frontend` (Phase 5 is merged into it):
 | `<api>` | `ledgerlens-api` | Render service URL `https://<api>.onrender.com` |
 | `<app>` | `ledgerlens` | Vercel production domain `https://<app>.vercel.app` |
 | `<scope>` | `rishis-projects` | Vercel team/account slug (end of every preview URL) |
+| `<branch>` | `feature-x` | the branch you push to get a Vercel preview (§4.2) |
 
-**Branches:** `phase-5-deploy` (API + infra) is merged into `phase-4-frontend` (web), so Render and Vercel previews both build `phase-4-frontend` until the final merge into `main`.
+**Branches:** Render and Vercel Production both build `main`. Every other branch you push gets a Vercel preview.
 
 ---
 
@@ -84,7 +85,7 @@ Answer `y` at the confirmation. All four migrations should show a remote timesta
 - **Redirect URLs**:
   - `http://localhost:3000/**`
   - `https://<app>.vercel.app/**`
-  - `https://<app>-git-phase-4-frontend-<scope>.vercel.app/**`
+  - `https://<app>-git-<branch>-<scope>.vercel.app/**`
 
 These are exact hosts on purpose. A `*-<scope>.vercel.app` wildcard would also match a stranger's Vercel team whose slug ends in `-<scope>`.
 
@@ -117,8 +118,8 @@ Sign out and back in: `app_metadata.role` is only in tokens issued after the cha
 
 ### 2.1 Blueprint
 
-1. Push `phase-4-frontend` (it holds `render.yaml`).
-2. Render dashboard → **New → Blueprint** → connect `rishipradeep-stack/ledgerlens` → branch `phase-4-frontend`.
+1. Push `main` (it holds `render.yaml`).
+2. Render dashboard → **New → Blueprint** → connect `rishipradeep-stack/ledgerlens` → branch `main`.
 3. Fill the `sync: false` values (table below) → **Apply**.
 
 The first build installs scikit-learn etc. At startup the API trains the categorizer (~5 s), or downloads the stored one (§3B), before it serves.
@@ -127,7 +128,7 @@ The same settings by hand (**New → Web Service**):
 
 | Setting | Value |
 |---|---|
-| Branch | `phase-4-frontend` |
+| Branch | `main` |
 | Root Directory | `api` |
 | Build Command | `pip install -r requirements.txt` |
 | Start Command | `uvicorn app.main:app --host 0.0.0.0 --port $PORT` |
@@ -141,7 +142,7 @@ The same settings by hand (**New → Web Service**):
 | `PYTHON_VERSION` | `3.13` (set by `render.yaml`; same as CI) |
 | `SUPABASE_URL` | `https://<ref>.supabase.co` |
 | `SUPABASE_ANON_KEY` | `sb_publishable_...` |
-| `ALLOWED_ORIGINS` | `http://localhost:3000,https://<app>.vercel.app,https://<app>-git-phase-4-frontend-<scope>.vercel.app` |
+| `ALLOWED_ORIGINS` | `http://localhost:3000,https://<app>.vercel.app,https://<app>-git-<branch>-<scope>.vercel.app` |
 | `MODEL_SYNC_EMAIL` / `MODEL_SYNC_PASSWORD` | optional, §3B (empty = off) |
 
 No JWT secret is needed. `app/auth.py` verifies tokens locally against the project's public keys (JWKS). On legacy HS256 projects it asks Supabase Auth instead. Changing `ALLOWED_ORIGINS` needs a redeploy (**Save and deploy**), because it's read at startup.
@@ -229,15 +230,15 @@ npx vercel env add NEXT_PUBLIC_API_URL preview
 
 Repeat for the two Supabase variables.
 
-### 4.2 Preview deployments for `phase-4-frontend`
+### 4.2 Preview deployments for a working branch
 
-Nothing to switch on. Vercel builds **Production** from `main` (**Settings → Environments → Production → Branch Tracking**) and a **Preview** for every push to any other branch. Until the merge, Production is still the Phase 1 scaffold; test on the preview.
+Nothing to switch on. Vercel builds **Production** from `main` (**Settings → Environments → Production → Branch Tracking**) and a **Preview** for every push to any other branch.
 
 1. Push the branch:
    ```powershell
-   git push origin phase-4-frontend
+   git push origin <branch>
    ```
-2. The stable branch URL is `https://<app>-git-phase-4-frontend-<scope>.vercel.app`. Copy it from the deployment's **Domains** list (Vercel shortens long ones). Every push also gets a per-commit URL.
+2. The stable branch URL is `https://<app>-git-<branch>-<scope>.vercel.app`. Copy it from the deployment's **Domains** list (Vercel shortens long ones). Every push also gets a per-commit URL.
 3. **Test on the branch URL.** It's the one in `ALLOWED_ORIGINS` and the Supabase Redirect URLs. Per-commit URLs fail CORS by design.
 4. Previews sit behind **Vercel Authentication** by default (log in to Vercel to open them). Calls to Render aren't affected.
 
@@ -246,7 +247,7 @@ Nothing to switch on. Vercel builds **Production** from `main` (**Settings → E
 ## 5. Cloud smoke test (PowerShell)
 
 ```powershell
-$API = "https://<api>.onrender.com"; $SB = "https://<ref>.supabase.co"; $KEY = "sb_publishable_..."; $WEB = "https://<app>-git-phase-4-frontend-<scope>.vercel.app"
+$API = "https://<api>.onrender.com"; $SB = "https://<ref>.supabase.co"; $KEY = "sb_publishable_..."; $WEB = "https://<app>-git-<branch>-<scope>.vercel.app"
 ```
 
 **1. Health.** Allow about a minute if it was asleep.
@@ -314,16 +315,14 @@ $Me = Get-SbSession "Admin (you)"; Invoke-RestMethod -Method Post "$API/api/ml/r
 
 ---
 
-## 6. Merging the MVP into `main`
+## 6. Before going live
 
-1. Merge `phase-4-frontend` (which already contains `phase-5-deploy`) into `main` (PR; CI must pass).
-2. Render: set the branch to `main`, both in `render.yaml` (`branch: main`) and in the service's **Settings → Build & Deploy → Branch**.
-3. Optional: drop `http://localhost:3000` and the preview URL from `ALLOWED_ORIGINS` and the Supabase Redirect URLs.
-4. Check that no secret key reached the code:
+1. Optional: drop `http://localhost:3000` and the preview URL from `ALLOWED_ORIGINS` and the Supabase Redirect URLs.
+2. Check that no secret key reached the code:
    ```powershell
    git grep -nE "sb_secret_|service_role" -- api web
    ```
    Expect no output. (`SUPABASE_SERVICE_ROLE_KEY` in `.github/workflows/ci.yml` is CI-only: the integration tests use the local stack's key to create test users. It never reaches Render.)
-5. Run §5 steps 1, 2, 6 and 7 against production (`$WEB = "https://<app>.vercel.app"`).
+3. Run §5 steps 1, 2, 6 and 7 against production (`$WEB = "https://<app>.vercel.app"`).
 
 Sources: [Supabase CLI v3 changelog](https://supabase.com/changelog/supabase-cli-v3), [Render: Python version](https://render.com/docs/python-version), [Supabase Storage access control](https://supabase.com/docs/guides/storage/security/access-control).
