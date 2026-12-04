@@ -10,7 +10,7 @@ from fastapi.encoders import jsonable_encoder
 from postgrest.exceptions import APIError
 from pydantic import BaseModel, Field
 
-from app.auth import CurrentUser, get_current_user
+from app.auth import CurrentUser, get_current_user, statement_limit
 from app.database import user_client
 from app.ml.anomaly import detect
 from app.ml.predictor import categorize
@@ -109,7 +109,7 @@ def upload_statement(
     file: UploadFile,
     bank_name: str | None = Form(default=None, max_length=100, examples=["HDFC Bank"]),
     password: str | None = Form(default=None, description="Only for password-protected PDF statements"),
-    user: CurrentUser = Depends(get_current_user),
+    user: CurrentUser = Depends(statement_limit),
 ):
     content = file.file.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:

@@ -5,9 +5,11 @@ from typing import Literal
 
 from fastapi import Depends, FastAPI, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from starlette.datastructures import Headers
 
-from app.auth import CurrentUser, get_current_user
+from app.auth import CurrentUser, statement_limit
 from app.ml.predictor import get_artifact
 from app.ml.train_categorizer import model_path
 from app.model_store import download_model
@@ -26,6 +28,38 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="LedgerLens API", lifespan=lifespan)
 
+TOO_LARGE = "File too large (max 5 MB)"
+MAX_BODY_BYTES = MAX_UPLOAD_BYTES + 64 * 1024  # the file plus multipart framing and the small form fields
+
+
+class BodySizeLimit:
+    """Stops a request body at MAX_BODY_BYTES while it streams in, before multipart parsing spools it to disk:
+    a too-large Content-Length is refused unread, and a chunked upload is cut off as soon as it passes the cap."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        declared = Headers(scope=scope).get("content-length", "")
+        if declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+            return await JSONResponse({"detail": TOO_LARGE}, 413)(scope, receive, send)
+        seen = 0
+
+        async def counted_receive():
+            nonlocal seen
+            message = await receive()
+            seen += len(message.get("body", b""))
+            if seen > MAX_BODY_BYTES:
+                raise HTTPException(413, TOO_LARGE)  # FastAPI re-raises a middleware's HTTPException unchanged
+            return message
+
+        await self.app(scope, counted_receive, send)
+
+
+app.add_middleware(BodySizeLimit)  # added before CORS so CORS wraps it: browsers can read the 413
+
 # Exact origins, comma-separated. Trailing slashes are stripped because browsers never send them.
 ALLOWED_ORIGINS = [o.strip().rstrip("/") for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",") if o.strip()]
 if "*" in ALLOWED_ORIGINS:
@@ -35,9 +69,22 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
     allow_credentials=False,  # the token travels in the Authorization header, never in cookies
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+}
+
+
+@app.middleware("http")  # registered last, so it is outermost and also covers CORS and 413 responses
+async def security_headers(request, call_next):
+    response = await call_next(request)
+    response.headers.update(SECURITY_HEADERS)
+    return response
 
 app.include_router(transactions.router)
 app.include_router(ml.router)
@@ -68,12 +115,12 @@ def health():
 def parse_statement_endpoint(
     file: UploadFile,
     password: str | None = Form(default=None, description="Only for password-protected PDF statements"),
-    _user: CurrentUser = Depends(get_current_user),  # parsing costs CPU: signed-in users only
+    _user: CurrentUser = Depends(statement_limit),  # parsing costs CPU: signed-in users only, rate-limited
 ):
     """Preview only: parses the file and returns the rows without saving anything."""
     content = file.file.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="File too large (max 5 MB)")
+        raise HTTPException(status_code=413, detail=TOO_LARGE)
     try:
         transactions, warnings = parse_statement(content, file.filename or "", password)
     except ValueError as e:

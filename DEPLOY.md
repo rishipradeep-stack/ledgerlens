@@ -2,7 +2,7 @@
 
 Free tier only: **Supabase Cloud** (database + auth + storage), **Render** (FastAPI, `api/`), **Vercel** (Next.js, `web/`). The API only ever holds the public anon/publishable key; there is no `service_role` or `sb_secret_` key anywhere.
 
-Already in the code on branch `phase-5-deploy`:
+Already in the code on branch `phase-4-frontend` (Phase 5 is merged into it):
 - CORS reads `ALLOWED_ORIGINS` (exact origins, comma-separated; `*` stops startup).
 - `/health` answers `GET` and `HEAD`.
 - Retrained models persist to a private Storage bucket: `api/app/model_store.py` and `supabase/migrations/20261207000000_models_bucket.sql`.
@@ -17,7 +17,7 @@ Already in the code on branch `phase-5-deploy`:
 | `<app>` | `ledgerlens` | Vercel production domain `https://<app>.vercel.app` |
 | `<scope>` | `rishis-projects` | Vercel team/account slug (end of every preview URL) |
 
-**Branches:** Render deploys `phase-5-deploy` (API + infra). Vercel previews `phase-4-frontend` (web). Both branch from `phase-3-ml` and touch different files, so both merge into `main` cleanly at the end.
+**Branches:** `phase-5-deploy` (API + infra) is merged into `phase-4-frontend` (web), so Render and Vercel previews both build `phase-4-frontend` until the final merge into `main`.
 
 ---
 
@@ -117,8 +117,8 @@ Sign out and back in: `app_metadata.role` is only in tokens issued after the cha
 
 ### 2.1 Blueprint
 
-1. Push `phase-5-deploy` (it holds `render.yaml`).
-2. Render dashboard → **New → Blueprint** → connect `rishipradeep-stack/ledgerlens` → branch `phase-5-deploy`.
+1. Push `phase-4-frontend` (it holds `render.yaml`).
+2. Render dashboard → **New → Blueprint** → connect `rishipradeep-stack/ledgerlens` → branch `phase-4-frontend`.
 3. Fill the `sync: false` values (table below) → **Apply**.
 
 The first build installs scikit-learn etc. At startup the API trains the categorizer (~5 s), or downloads the stored one (§3B), before it serves.
@@ -127,7 +127,7 @@ The same settings by hand (**New → Web Service**):
 
 | Setting | Value |
 |---|---|
-| Branch | `phase-5-deploy` |
+| Branch | `phase-4-frontend` |
 | Root Directory | `api` |
 | Build Command | `pip install -r requirements.txt` |
 | Start Command | `uvicorn app.main:app --host 0.0.0.0 --port $PORT` |
@@ -191,6 +191,8 @@ With persistence on:
    returning email, raw_app_meta_data;
    ```
 5. Render: set `MODEL_SYNC_EMAIL` and `MODEL_SYNC_PASSWORD` → **Save and deploy**. Wrong credentials stop startup on purpose, and Render keeps the previous deploy live.
+
+Each retrain stores `categorizer.joblib.sha256` (an HMAC keyed with `MODEL_SYNC_PASSWORD`) next to the model; a model whose signature doesn't match is ignored and the API serves the one trained from code. So after changing that password, run a retrain to re-sign the stored model.
 
 ---
 
@@ -314,7 +316,7 @@ $Me = Get-SbSession "Admin (you)"; Invoke-RestMethod -Method Post "$API/api/ml/r
 
 ## 6. Merging the MVP into `main`
 
-1. Merge `phase-4-frontend` and `phase-5-deploy` into `main` (PRs; CI must pass).
+1. Merge `phase-4-frontend` (which already contains `phase-5-deploy`) into `main` (PR; CI must pass).
 2. Render: set the branch to `main`, both in `render.yaml` (`branch: main`) and in the service's **Settings → Build & Deploy → Branch**.
 3. Optional: drop `http://localhost:3000` and the preview URL from `ALLOWED_ORIGINS` and the Supabase Redirect URLs.
 4. Check that no secret key reached the code:
