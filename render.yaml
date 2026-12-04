@@ -1,0 +1,26 @@
+# Render Blueprint for the API (see DEPLOY.md, section 2). Render reads it from the repo root.
+# Values marked sync: false are entered once in the Render dashboard and never stored in git.
+services:
+  - type: web
+    name: ledgerlens-api         # -> https://ledgerlens-api.onrender.com (Render adds a suffix if taken)
+    runtime: python
+    plan: free
+    region: singapore            # same region as the Supabase project
+    branch: phase-5-deploy       # switch to main when the MVP is merged (DEPLOY.md, last section)
+    rootDir: api                 # build and start run inside api/; only changes there trigger a deploy
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13"            # matches CI; Render picks the latest 3.13.x
+      - key: SUPABASE_URL
+        sync: false              # https://<ref>.supabase.co
+      - key: SUPABASE_ANON_KEY
+        sync: false              # the publishable key (sb_publishable_...) or the legacy anon key; never a secret key
+      - key: ALLOWED_ORIGINS
+        sync: false              # exact origins, comma-separated: localhost, production and the preview branch URL
+      - key: MODEL_SYNC_EMAIL
+        sync: false              # optional (DEPLOY.md 3B); leave empty to keep model persistence off
+      - key: MODEL_SYNC_PASSWORD
+        sync: false

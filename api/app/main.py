@@ -9,6 +9,8 @@ from pydantic import BaseModel
 
 from app.auth import CurrentUser, get_current_user
 from app.ml.predictor import get_artifact
+from app.ml.train_categorizer import model_path
+from app.model_store import download_model
 from app.parser import parse_statement
 from app.routes import ml, transactions
 from app.routes.transactions import MAX_UPLOAD_BYTES
@@ -16,6 +18,7 @@ from app.routes.transactions import MAX_UPLOAD_BYTES
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    download_model(model_path())  # a retrained model from Supabase Storage, if persistence is on
     # Load (or train, ~5 s) the model before serving, so a cold start never makes the first user's request time out.
     get_artifact()
     yield
@@ -23,11 +26,17 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="LedgerLens API", lifespan=lifespan)
 
+# Exact origins, comma-separated. Trailing slashes are stripped because browsers never send them.
+ALLOWED_ORIGINS = [o.strip().rstrip("/") for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",") if o.strip()]
+if "*" in ALLOWED_ORIGINS:
+    raise RuntimeError("ALLOWED_ORIGINS must list exact origins, not '*'")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[os.environ.get("WEB_ORIGIN", "http://localhost:3000")],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,  # the token travels in the Authorization header, never in cookies
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 app.include_router(transactions.router)
@@ -50,7 +59,7 @@ class ParseResult(BaseModel):
     warnings: list[str]
 
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])  # HEAD: some uptime monitors ping with it
 def health():
     return {"status": "ok"}
 
