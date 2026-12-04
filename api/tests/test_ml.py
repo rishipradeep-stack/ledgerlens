@@ -9,7 +9,7 @@ from app.ml.predictor import categorize, get_artifact
 from app.parser import parse_statement
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "ml"))  # the demo statement's generator and labels
-from generate_sample import generate  # noqa: E402
+from generate_sample import generate
 
 DEMO = (Path(__file__).parents[1] / "app" / "demo" / "demo_statement.csv").read_bytes()
 
@@ -19,7 +19,7 @@ def demo():
     txns, _ = parse_statement(DEMO, "demo.csv")
     labels = generate(150, 3, 42)  # same seed that produced demo_statement.csv
     assert len(txns) == len(labels)
-    for t, (category, _) in zip(txns, categorize(txns)):
+    for t, (category, _) in zip(txns, categorize(txns), strict=True):
         t["category"] = category
     return txns, labels
 
@@ -48,7 +48,7 @@ def test_known_patterns(narration, txn_type, category):
 
 def test_demo_statement_categories(demo):
     txns, labels = demo
-    correct = sum(t["category"] == label[6] for t, label in zip(txns, labels))
+    correct = sum(t["category"] == label[6] for t, label in zip(txns, labels, strict=True))
     assert correct >= 145  # 150 rows of merchants the model knows
 
 
@@ -78,3 +78,10 @@ def test_recurring_rent_and_credits_are_never_spikes():
     rent = _debit(22000, merchant="Landlord", category="Bills & Utilities", day=23)
     bonus = _debit(500000, merchant="Employer", category="Salary & Income", day=25, txn_type="CREDIT")
     assert detect(history, [rent, bonus]) == [(False, None), (False, None)]
+
+
+def test_rows_without_a_category_use_the_overall_baseline():
+    # transactions saved before Phase 3 have no category; the reason must not say "None"
+    history = [_debit(a, merchant=f"M{i}", category=None, day=i + 1) for i, a in enumerate([300, 450, 500, 350, 400, 420, 380, 500])]
+    [(flag, reason)] = detect(history, [_debit(5000, merchant="Big", category=None, day=20)])
+    assert flag and reason.startswith("11.9x higher than your typical spend")

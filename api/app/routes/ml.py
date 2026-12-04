@@ -2,7 +2,7 @@ import logging
 import threading
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.auth import CurrentUser, get_current_user, require_admin
@@ -13,7 +13,6 @@ from app.ml.train_categorizer import save, train
 router = APIRouter(prefix="/api/ml", tags=["ml"])
 log = logging.getLogger("ledgerlens.ml")
 _retrain_lock = threading.Lock()
-MAX_F1_DROP = 0.02  # a retrained model replaces the current one only if it isn't meaningfully worse
 
 
 class NarrationIn(BaseModel):
@@ -44,6 +43,7 @@ class RetrainResult(BaseModel):
     previous: ModelInfo
     candidate: ModelInfo
     promoted: bool
+    forced: bool
 
 
 def _info(artifact: dict) -> dict:
@@ -54,7 +54,7 @@ def _info(artifact: dict) -> dict:
 def predict(body: PredictRequest, _user: CurrentUser = Depends(get_current_user)):
     """Try the categorizer on any narration without saving anything."""
     rows = [t.model_dump() for t in body.transactions]
-    return [{"raw_narration": r["raw_narration"], "category": c, "confidence": p} for r, (c, p) in zip(rows, categorize(rows))]
+    return [{"raw_narration": r["raw_narration"], "category": c, "confidence": p} for r, (c, p) in zip(rows, categorize(rows), strict=True)]
 
 
 @router.get("/model", response_model=ModelInfo)
@@ -63,10 +63,14 @@ def model_info(_user: CurrentUser = Depends(get_current_user)):
 
 
 @router.post("/retrain-from-feedback", response_model=RetrainResult)
-def retrain_from_feedback(user: CurrentUser = Depends(require_admin)):
+def retrain_from_feedback(
+    force: bool = Query(False, description="Promote even if the new model scores lower"),
+    user: CurrentUser = Depends(require_admin),
+):
     """Admin only: retrain on synthetic data + every user's category corrections.
     Admin-only because one shared model serves everyone: an open endpoint would let any user
-    poison it with wrong labels (and burn CPU)."""
+    poison it with wrong labels (and burn CPU). Noisy labels can still hurt, so the new model
+    replaces the current one only if its macro F1 is at least as high, unless force=true."""
     if not _retrain_lock.acquire(blocking=False):
         raise HTTPException(409, "A retrain is already running")
     try:
@@ -74,13 +78,18 @@ def retrain_from_feedback(user: CurrentUser = Depends(require_admin)):
         feedback = user_client(user.token).rpc("category_feedback").execute().data
         previous = get_artifact()
         candidate = train(feedback)
-        promoted = candidate["macro_f1"] >= previous["macro_f1"] - MAX_F1_DROP
+        diff = candidate["macro_f1"] - previous["macro_f1"]
+        promoted = force or diff >= 0
         if promoted:
             save(candidate)  # the predictor notices the new file and reloads it
         log.warning(  # warning so it shows in default server logs
-            "retrain: %d feedback rows, macro F1 %.4f -> %.4f, %s",
-            len(feedback), previous["macro_f1"], candidate["macro_f1"], "promoted" if promoted else "kept previous model",
+            "retrain: %d feedback rows, macro F1 %.4f -> %.4f (%+.4f), %s",
+            len(feedback), previous["macro_f1"], candidate["macro_f1"], diff,
+            ("promoted (forced)" if force else "promoted") if promoted else "kept previous model",
         )
-        return {"feedback_rows": len(feedback), "previous": _info(previous), "candidate": _info(candidate), "promoted": promoted}
+        return {
+            "feedback_rows": len(feedback), "previous": _info(previous), "candidate": _info(candidate),
+            "promoted": promoted, "forced": force,
+        }
     finally:
         _retrain_lock.release()

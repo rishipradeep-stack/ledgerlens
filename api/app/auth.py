@@ -2,7 +2,7 @@ from dataclasses import dataclass
 
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from supabase import AuthApiError
+from supabase import AuthError
 
 from app.database import auth_client
 
@@ -21,15 +21,18 @@ def get_current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer
     unauthorized = HTTPException(401, "Invalid or missing access token", headers={"WWW-Authenticate": "Bearer"})
     if creds is None:
         raise unauthorized
-    # Asks Supabase Auth, so logged-out or deleted users are rejected at once.
-    # shortcut: one network call per request; verify the JWT locally (JWKS) if latency matters.
+    # Checks the signature and expiry locally against Supabase's public keys (JWKS, fetched once and cached),
+    # so there is no network call per request. Projects still on the old shared-secret (HS256) keys fall back
+    # to asking Supabase Auth. Trade-off: a signed-out user's token keeps working until it expires (1 hour).
     try:
-        user = auth_client().auth.get_user(creds.credentials).user
-    except AuthApiError:
+        response = auth_client().auth.get_claims(creds.credentials)
+    except (AuthError, ValueError) as e:  # bad format, bad signature, expired, unknown key
+        raise unauthorized from e
+    claims = (response or {}).get("claims") or {}
+    if claims.get("role") != "authenticated" or not claims.get("sub"):  # e.g. the public anon key itself
         raise unauthorized
-    if user is None:
-        raise unauthorized
-    return CurrentUser(id=user.id, token=creds.credentials, is_admin=(user.app_metadata or {}).get("role") == "admin")
+    is_admin = (claims.get("app_metadata") or {}).get("role") == "admin"
+    return CurrentUser(id=claims["sub"], token=creds.credentials, is_admin=is_admin)
 
 
 def require_admin(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:

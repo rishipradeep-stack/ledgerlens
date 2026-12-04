@@ -1,4 +1,5 @@
 import os
+from contextlib import asynccontextmanager
 from datetime import date
 from typing import Literal
 
@@ -7,11 +8,20 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from app.auth import CurrentUser, get_current_user
+from app.ml.predictor import get_artifact
 from app.parser import parse_statement
 from app.routes import ml, transactions
 from app.routes.transactions import MAX_UPLOAD_BYTES
 
-app = FastAPI(title="LedgerLens API")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Load (or train, ~5 s) the model before serving, so a cold start never makes the first user's request time out.
+    get_artifact()
+    yield
+
+
+app = FastAPI(title="LedgerLens API", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -58,5 +68,5 @@ def parse_statement_endpoint(
     try:
         transactions, warnings = parse_statement(content, file.filename or "", password)
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e
     return {"count": len(transactions), "transactions": transactions, "warnings": warnings}

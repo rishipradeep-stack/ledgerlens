@@ -1,8 +1,12 @@
 """End-to-end: real Supabase Auth + Postgres + RLS through the API. Needs a local stack:
 `npx supabase start`, then SUPABASE_URL and SUPABASE_ANON_KEY in api/.env (or the environment)."""
 
+import base64
+import json
 import os
+import time
 import uuid
+from pathlib import Path
 
 import httpx
 import pytest
@@ -54,16 +58,49 @@ def test_rejects_missing_and_fake_tokens():
     assert client.get("/api/transactions", headers={"Authorization": "Bearer not-a-jwt"}).status_code == 401
 
 
+def _edit_payload(token: str, **changes) -> str:
+    """Change a signed token's payload but keep the old signature, like an attacker would."""
+    header, payload, signature = token.split(".")
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    forged = base64.urlsafe_b64encode(json.dumps({**claims, **changes}).encode()).rstrip(b"=").decode()
+    return f"{header}.{forged}.{signature}"
+
+
+def test_tokens_are_verified_locally(alice):
+    token = alice["Authorization"].removeprefix("Bearer ")
+    bad = {
+        "forged user": _edit_payload(token, sub=str(uuid.uuid4())),
+        "forged admin": _edit_payload(token, app_metadata={"role": "admin"}),
+        "expired": _edit_payload(token, exp=int(time.time()) - 10),
+        "public anon key": KEY,
+    }
+    for name, t in bad.items():
+        assert client.get("/api/ml/model", headers={"Authorization": f"Bearer {t}"}).status_code == 401, name
+    assert client.get("/api/ml/model", headers=alice).status_code == 200
+
+
 def test_demo_seed_only_once(alice):
     assert client.post("/api/demo/seed", headers=alice).status_code == 409
 
 
 def test_overlapping_upload_skips_duplicates(alice):
-    csv = open("app/demo/demo_statement.csv", "rb").read() + b"\n"  # different bytes, same rows
+    csv = Path("app/demo/demo_statement.csv").read_bytes() + b"\n"  # different bytes, same rows
     r = client.post("/api/statements/upload", headers=alice, data={"bank_name": "HDFC"},
                     files={"file": ("again.csv", csv, "text/csv")})
     assert r.status_code == 201, r.text
     assert (r.json()["inserted"], r.json()["duplicates_skipped"]) == (0, 150)
+
+
+def test_double_charge_without_balance_column_is_kept():
+    user = _new_user()
+    chai = b"05/02/26,UPI/1/CHAI POINT,40.00,\n"
+    first = b"Date,Narration,Debit,Credit\n" + chai * 2
+    overlap = first + b"06/02/26,UPI/1/CHAI POINT,40.00,\n"
+    results = [
+        client.post("/api/statements/upload", headers=user, files={"file": (name, csv, "text/csv")}).json()
+        for name, csv in [("feb-a.csv", first), ("feb-b.csv", overlap)]
+    ]
+    assert [(r["inserted"], r["duplicates_skipped"]) for r in results] == [(2, 0), (1, 2)]
 
 
 def test_pagination_and_filters(alice):
@@ -142,4 +179,4 @@ def test_admin_retrain_uses_corrections():
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["feedback_rows"] >= 1 and body["candidate"]["n_feedback"] >= 1
-    assert body["promoted"] == (body["candidate"]["macro_f1"] >= body["previous"]["macro_f1"] - 0.02)
+    assert body["promoted"] == (body["candidate"]["macro_f1"] >= body["previous"]["macro_f1"])

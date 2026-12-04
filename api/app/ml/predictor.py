@@ -12,7 +12,7 @@ _loaded: dict = {"mtime": None, "artifact": None}
 
 
 def get_artifact() -> dict:
-    """The current model. Trains one on first use if no file exists (about 5 s), and reloads
+    """The current model. Called at server startup, which trains one if no file exists (about 5 s). Reloads
     when the file changes, so a retrain is picked up without restarting the server."""
     with _lock:
         path = model_path()
@@ -34,4 +34,4 @@ def categorize(rows: list[dict]) -> list[tuple[str, float]]:
     pipeline = get_artifact()["pipeline"]
     proba = pipeline.predict_proba([model_input(r["raw_narration"], r["txn_type"]) for r in rows])
     best = proba.argmax(axis=1)
-    return [(str(pipeline.classes_[i]), round(float(p[i]), 3)) for i, p in zip(best, proba)]
+    return [(str(pipeline.classes_[i]), round(float(p[i]), 3)) for i, p in zip(best, proba, strict=True)]

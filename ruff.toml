@@ -1,0 +1,7 @@
+# One config for the repo, so `ruff check .` gives the same result from the root or from api/.
+target-version = "py313"  # matches CI
+src = ["api", "ml"]       # so `app` and `generate_sample` sort as first-party imports
+
+[lint.flake8-bugbear]
+# FastAPI's dependency markers are designed to be called in argument defaults.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Form", "fastapi.File", "fastapi.Security"]

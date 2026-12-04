@@ -55,13 +55,13 @@ def detect(history: list[dict], new: list[dict]) -> list[tuple[bool, str | None]
     baselines = []
     for r in rows:
         cat_amounts = by_cat[r["category"]]
-        if len(cat_amounts) >= MIN_BASELINE:
+        if r["category"] and len(cat_amounts) >= MIN_BASELINE:  # rows saved before Phase 3 have no category
             baselines.append((median(cat_amounts), f"your typical {r['category']} spend"))
         elif len(rows) >= MIN_BASELINE:
             baselines.append((overall, "your typical spend"))
         else:
             baselines.append((None, ""))
-    ratios = np.array([r["amount"] / b if b else 1.0 for r, (b, _) in zip(rows, baselines)])
+    ratios = np.array([r["amount"] / b if b else 1.0 for r, (b, _) in zip(rows, baselines, strict=True)])
     log_amounts = np.log1p([r["amount"] for r in rows])
 
     if len(rows) >= MIN_FOR_FOREST:

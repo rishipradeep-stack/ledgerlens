@@ -16,7 +16,7 @@ supabase/   Postgres migrations, row-level security, database tests
 
 ## How data access works
 
-The browser signs in with Supabase Auth and sends its access token to the API. `api/app/auth.py` checks the token with Supabase Auth, then every query runs **as that user**, so Postgres **row-level security** guarantees each user only sees their own rows. The API never holds the service-role key, so a bug in it can't leak another user's data. `supabase/tests/rls_test.sql` and `api/tests/test_integration.py` prove this.
+The browser signs in with Supabase Auth and sends its access token to the API. `api/app/auth.py` checks the token's signature locally against Supabase's public keys (JWKS, cached, so no network call per request), then every query runs **as that user**, so Postgres **row-level security** guarantees each user only sees their own rows. The API never holds the service-role key, so a bug in it can't leak another user's data. `supabase/tests/rls_test.sql` and `api/tests/test_integration.py` prove this.
 
 | Table | Holds |
 |---|---|
@@ -24,33 +24,47 @@ The browser signs in with Supabase Auth and sends its access token to the API. `
 | `transactions` | parsed rows; `category` = model's guess, `user_corrected_category` = the user's fix, `effective_category` = what's shown |
 | `categories` | the 7 categories the model predicts |
 
-A statement and its transactions are saved by one Postgres function (`import_statement`), so an upload is all-or-nothing. Overlapping statements don't create duplicates: each transaction has a `dedupe_hash`.
+A statement and its transactions are saved by one Postgres function (`import_statement`), so an upload is all-or-nothing. Overlapping statements don't create duplicates: each transaction has a `dedupe_hash` (date, narration, amount, type, balance). When a statement has no balance column, the row's position among identical rows in that file (1st, 2nd...) takes the balance's place, so two real same-day charges are both kept.
 
 ## Run it locally
 
 Needs: Node 20+, Python 3.12+, Docker Desktop (running).
 
-```bash
+Windows (PowerShell), from the repository folder:
+
+```powershell
 # 1. database + auth (first run downloads Docker images)
-npx supabase start          # prints the API URL and anon key
-npx supabase db reset       # applies supabase/migrations (re-run after schema changes)
-npx supabase test db        # RLS tests
+npx supabase start              # prints the API URL and anon key
+npx supabase db reset           # applies supabase/migrations (re-run after schema changes)
+npx supabase test db            # database tests
 
 # 2. API
 cd api
 python -m venv .venv
-.venv\Scripts\activate      # macOS/Linux: source .venv/bin/activate
+.venv\Scripts\activate
 pip install -r requirements.txt
-cp .env.example .env        # paste ANON_KEY from `npx supabase status`
-uvicorn app.main:app --reload
-python -m pytest -q         # end-to-end tests run too while Supabase is up
+copy .env.example .env          # paste ANON_KEY from `npx supabase status`
+python -m pytest -q             # end-to-end tests run too while Supabase is up
+ruff check .                    # lint
+uvicorn app.main:app --reload   # http://localhost:8000/docs (keeps running)
 
-# 3. web (new terminal)
+# 3. web (second terminal, from the repository folder)
 cd web
-cp .env.example .env.local  # same key
+copy .env.example .env.local    # same key
 npm install
-npm run dev                 # http://localhost:3000
+npm run dev                     # http://localhost:3000
 ```
+
+macOS / Linux: the same, except
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+cp .env.example .env            # in api/
+cp .env.example .env.local      # in web/
+```
+
+The admin retraining test needs the service key in the environment, for tests only (the API never uses it): set `SUPABASE_SERVICE_ROLE_KEY` to `SERVICE_ROLE_KEY` from `npx supabase status -o env`, or that one test is skipped.
 
 Synthetic statement + ground-truth labels (never use other people's real statements):
 
@@ -76,7 +90,7 @@ cd api
 python -m app.ml.train_categorizer   # ~5 s on a laptop CPU; prints the evaluation report
 ```
 
-The API also trains on first use if no model file exists, so a fresh deploy needs no extra step.
+The API loads the model when it starts (training it first, about 5 s, if no model file exists), so a fresh deploy needs no extra step and the first request never waits for training.
 
 | Part | How | Why |
 |---|---|---|
@@ -85,7 +99,7 @@ The API also trains on first use if no model file exists, so a fresh deploy need
 | Model | Logistic Regression vs calibrated LinearSVC, the better macro F1 is kept | linear models on sparse text are fast, small and CPU-only; calibration gives a real 0–1 confidence |
 | Evaluation | 4-fold cross-validation **grouped by merchant** | a random split puts the same merchant in train and test and scores ~0.95; merchant-grouped is the honest number |
 | Anomalies | duplicate same-day charges; spikes via Isolation Forest (20+ debits) or z-score (fewer), only if ≥3x the user's median for that category; recurring payments skipped | per-user baselines; median so one outlier can't hide itself; every flag has a readable reason |
-| Retraining | `POST /api/ml/retrain-from-feedback` (admin only) adds every user's category corrections, and replaces the model only if macro F1 doesn't drop by more than 0.02 | one shared model: an open endpoint could be poisoned with wrong labels |
+| Retraining | `POST /api/ml/retrain-from-feedback` (admin only) adds every user's category corrections, and replaces the model only if macro F1 is at least as high (`?force=true` overrides; the before/after F1 is logged) | one shared model: an open endpoint could be poisoned with wrong labels |
 
 | Result | Score |
 |---|---|

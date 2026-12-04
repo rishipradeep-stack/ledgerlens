@@ -74,12 +74,12 @@ def _import(user: CurrentUser, content: bytes, filename: str, bank_name: str | N
     try:
         transactions, warnings = parse_statement(content, filename, password)
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, str(e)) from e
     if not transactions:
         raise HTTPException(422, {"message": "No transactions found in this file", "warnings": warnings})
     db = user_client(user.token)
 
-    for t, (category, confidence) in zip(transactions, categorize(transactions)):
+    for t, (category, confidence) in zip(transactions, categorize(transactions), strict=True):
         t.update(category=category, confidence_score=confidence)
     # Anomalies are judged against this user's own history, not other people's spending.
     # shortcut: last 1000 debits (Supabase's default row cap); page through if users keep years of data.
@@ -87,7 +87,7 @@ def _import(user: CurrentUser, content: bytes, filename: str, bank_name: str | N
         db.table("transactions").select("txn_date,clean_merchant,txn_type,amount,category:effective_category")
         .eq("user_id", user.id).eq("txn_type", "DEBIT").order("txn_date", desc=True).limit(1000).execute().data
     )
-    for t, (flag, reason) in zip(transactions, detect(history, transactions)):
+    for t, (flag, reason) in zip(transactions, detect(history, transactions), strict=True):
         t.update(is_anomaly=flag, anomaly_reason=reason)
 
     try:
@@ -99,7 +99,7 @@ def _import(user: CurrentUser, content: bytes, filename: str, bank_name: str | N
         }).execute()
     except APIError as e:
         if e.code == "23505":
-            raise HTTPException(409, "This statement has already been uploaded")
+            raise HTTPException(409, "This statement has already been uploaded") from e
         raise
     return {**saved.data, "warnings": warnings}
 
@@ -124,7 +124,7 @@ def seed_demo(user: CurrentUser = Depends(get_current_user)):
         return _import(user, DEMO_STATEMENT.read_bytes(), "demo_statement.csv", "LedgerLens Demo Bank")
     except HTTPException as e:
         if e.status_code == 409:
-            raise HTTPException(409, "Demo data is already loaded in your account")
+            raise HTTPException(409, "Demo data is already loaded in your account") from e
         raise
 
 
@@ -162,7 +162,7 @@ def list_transactions(
         res = q.execute()
     except APIError as e:
         if e.code == "PGRST103":  # offset past the last row; the message says how many rows exist
-            raise HTTPException(416, e.details)
+            raise HTTPException(416, e.details) from e
         raise
     return {"items": res.data, "total": res.count or 0, "limit": limit, "offset": offset}
 
@@ -179,7 +179,7 @@ def update_category(txn_id: UUID, body: CategoryUpdate, user: CurrentUser = Depe
         )
     except APIError as e:
         if e.code == "23503":
-            raise HTTPException(422, f"Unknown category: {body.category}")
+            raise HTTPException(422, f"Unknown category: {body.category}") from e
         raise
     if not res.data:
         # Someone else's id looks exactly like a missing one: no hint that it exists.

@@ -1,12 +1,13 @@
 """Parse Indian bank statements (CSV or PDF) into one standard shape.
 
 Every transaction becomes:
-    {txn_date, raw_narration, clean_merchant, payment_mode, txn_type, amount, balance}
+    {txn_date, raw_narration, clean_merchant, payment_mode, txn_type, amount, balance, occurrence_index}
 """
 
 import csv
 import io
 import re
+from collections import Counter
 from datetime import date, datetime
 
 import pdfplumber
@@ -112,6 +113,7 @@ def _rows_to_transactions(rows: list[list[str]]) -> tuple[list[dict], list[str]]
 
     # Pass 2: convert. Rows we can't convert are reported, never silently dropped.
     transactions, warnings = [], []
+    seen = Counter()
     for r in raw:
         d = _parse_date(r["date"])
         if d is None:
@@ -129,14 +131,20 @@ def _rows_to_transactions(rows: list[list[str]]) -> tuple[list[dict], list[str]]
             continue
         narration = " ".join(r["narration"].split())
         mode = payment_mode(narration)
+        txn_type, amount = ("DEBIT", withdrawal) if withdrawal else ("CREDIT", deposit)
+        # 1st, 2nd, 3rd identical row in this file. Without a balance column it's the only thing
+        # telling two real same-day charges apart (the database puts it in the dedupe hash).
+        key = (d, narration, txn_type, amount, balance)
+        seen[key] += 1
         transactions.append({
             "txn_date": d,
             "raw_narration": narration,
             "clean_merchant": clean_merchant(narration, mode),
             "payment_mode": mode,
-            "txn_type": "DEBIT" if withdrawal else "CREDIT",
-            "amount": withdrawal or deposit,
+            "txn_type": txn_type,
+            "amount": amount,
             "balance": balance,
+            "occurrence_index": seen[key],
         })
     return transactions, warnings
 

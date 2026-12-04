@@ -113,8 +113,8 @@ def main():
     args.out_dir.mkdir(parents=True, exist_ok=True)
     balance = args.opening_balance
     with (args.out_dir / "sample_statement.csv").open("w", newline="", encoding="utf-8") as s, \
-         (args.out_dir / "sample_labels.csv").open("w", newline="", encoding="utf-8") as l:
-        sw, lw = csv.writer(s), csv.writer(l)
+         (args.out_dir / "sample_labels.csv").open("w", newline="", encoding="utf-8") as labels_file:
+        sw, lw = csv.writer(s), csv.writer(labels_file)
         # real exports start with account details before the table; the parser must skip them
         sw.writerow(["Statement of account", "LedgerLens Sample Bank"])
         sw.writerow(["Account No", "XXXXXXXX7788"])

@@ -9,7 +9,7 @@ TF-IDF over word AND character n-grams, then a linear classifier. Two candidates
 
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import joblib
@@ -96,14 +96,14 @@ def train(feedback: list[dict] | None = None) -> dict:
         "n_train": len(base) + len(feedback),
         "n_feedback": len(feedback),
         "sklearn_version": sklearn.__version__,  # a pickle only loads safely in the same version
-        "trained_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "trained_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
 
 
 def save(artifact: dict) -> None:
     path = model_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")  # per process: two workers saving at once can't mix bytes
     joblib.dump(artifact, tmp)
     os.replace(tmp, path)  # atomic: a request never loads a half-written file
 

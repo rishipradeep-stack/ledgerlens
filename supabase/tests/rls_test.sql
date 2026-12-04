@@ -2,7 +2,7 @@
 -- Proves user B can never read, change or forge user A's data, and that imports are atomic and deduplicated.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(18);
+select plan(20);
 
 insert into auth.users (id, email) values
   ('11111111-1111-1111-1111-111111111111', 'a@test.local'),
@@ -97,6 +97,22 @@ set local request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
 select is((select effective_category from public.transactions where clean_merchant = 'Swiggy'), 'Food & Dining',
   'B''s update did not change A''s row');
 select is((select count(*)::int from public.transactions), 5, 'B''s delete did not remove A''s rows');
+
+-- statements without a balance column
+select is(
+  (select public.import_statement('nobal-1.csv', null, 'hash-nobal-1', '[
+     {"txn_date":"2026-04-01","raw_narration":"UPI/1/CHAI POINT","clean_merchant":"Chai Point","payment_mode":"UPI","txn_type":"DEBIT","amount":40,"balance":null,"occurrence_index":1},
+     {"txn_date":"2026-04-01","raw_narration":"UPI/1/CHAI POINT","clean_merchant":"Chai Point","payment_mode":"UPI","txn_type":"DEBIT","amount":40,"balance":null,"occurrence_index":2}
+   ]'::jsonb) ->> 'inserted')::int,
+  2, 'no balance column: two identical same-day charges are both kept');
+select is(
+  (select public.import_statement('nobal-2.csv', null, 'hash-nobal-2', '[
+     {"txn_date":"2026-04-01","raw_narration":"UPI/1/CHAI POINT","clean_merchant":"Chai Point","payment_mode":"UPI","txn_type":"DEBIT","amount":40,"balance":null,"occurrence_index":1},
+     {"txn_date":"2026-04-01","raw_narration":"UPI/1/CHAI POINT","clean_merchant":"Chai Point","payment_mode":"UPI","txn_type":"DEBIT","amount":40,"balance":null,"occurrence_index":2},
+     {"txn_date":"2026-04-02","raw_narration":"UPI/1/CHAI POINT","clean_merchant":"Chai Point","payment_mode":"UPI","txn_type":"DEBIT","amount":40,"balance":null,"occurrence_index":1}
+   ]'::jsonb) - 'statement_id' - 'uploaded_at' - 'filename' - 'bank_name' - 'total_credits' - 'total_debits'),
+  '{"parsed":3,"inserted":1,"duplicates_skipped":2,"anomalies":0}'::jsonb,
+  'no balance column: an overlapping statement still skips rows already saved');
 
 select * from finish();
 rollback;

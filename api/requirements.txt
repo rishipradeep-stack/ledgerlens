@@ -2,9 +2,9 @@ fastapi[standard]>=0.115
 httpx>=0.27
 joblib>=1.4
 numpy>=2.0
-pandas>=2.2
 pdfplumber>=0.11
 pytest>=8
+ruff>=0.17  # lint; see ruff.toml at the repo root
 python-dotenv>=1.0
 supabase>=2.34
 # exact pin: a saved model only loads safely in the scikit-learn version that trained it

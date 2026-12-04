@@ -41,7 +41,7 @@ create table public.transactions (
   is_anomaly boolean not null default false,
   -- Same transaction seen in two overlapping statements = same hash, so it's stored once.
   -- Balance is part of it, so two identical charges on one day stay separate rows.
-  -- shortcut: statements without a balance column collapse true same-day duplicates; add a line number if that bites.
+  -- Statements without a balance: see 20261206000000_dedupe_occurrence_index.sql.
   dedupe_hash text generated always as (md5(
     (txn_date - date '2000-01-01')::text || '|' || raw_narration || '|' || amount::text || '|' || txn_type || '|' || coalesce(balance::text, '')
   )) stored,
