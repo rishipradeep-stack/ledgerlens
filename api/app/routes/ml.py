@@ -8,7 +8,8 @@ from pydantic import BaseModel, Field
 from app.auth import CurrentUser, get_current_user, require_admin
 from app.database import user_client
 from app.ml.predictor import categorize, get_artifact
-from app.ml.train_categorizer import save, train
+from app.ml.train_categorizer import model_path, save, train
+from app.model_store import upload_model
 
 router = APIRouter(prefix="/api/ml", tags=["ml"])
 log = logging.getLogger("ledgerlens.ml")
@@ -82,6 +83,7 @@ def retrain_from_feedback(
         promoted = force or diff >= 0
         if promoted:
             save(candidate)  # the predictor notices the new file and reloads it
+            upload_model(model_path(), user.token)  # survives redeploys; Storage RLS checks the admin role again
         log.warning(  # warning so it shows in default server logs
             "retrain: %d feedback rows, macro F1 %.4f -> %.4f (%+.4f), %s",
             len(feedback), previous["macro_f1"], candidate["macro_f1"], diff,
