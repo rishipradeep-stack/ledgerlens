@@ -106,7 +106,8 @@ class ParseResult(BaseModel):
     warnings: list[str]
 
 
-@app.api_route("/health", methods=["GET", "HEAD"])  # HEAD: some uptime monitors ping with it
+@app.get("/health")
+@app.head("/health", include_in_schema=False)  # some uptime monitors ping with HEAD; hidden so /docs has one entry
 def health():
     return {"status": "ok"}
 

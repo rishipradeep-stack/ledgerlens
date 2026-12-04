@@ -6,7 +6,7 @@ services:
     runtime: python
     plan: free
     region: singapore            # same region as the Supabase project
-    branch: phase-4-frontend     # staging: Phase 4 web + Phase 5 API merged here. Switch to main after the final merge (DEPLOY.md §6)
+    branch: main                 # Render deploys main; every other branch is a Vercel preview only
     rootDir: api                 # build and start run inside api/; only changes there trigger a deploy
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT

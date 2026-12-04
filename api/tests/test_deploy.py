@@ -48,6 +48,11 @@ def test_health_answers_head_for_uptime_monitors(monkeypatch):
     assert TestClient(_app_with_origins(monkeypatch, PROD)).head("/health").status_code == 200
 
 
+def test_openapi_schema_builds_without_warnings(monkeypatch, recwarn):
+    _app_with_origins(monkeypatch, PROD).openapi()  # /docs builds this; duplicate operation IDs only warn
+    assert not [w for w in recwarn if "Duplicate Operation ID" in str(w.message)]
+
+
 class FakeStorage:
     def __init__(self):
         self.error, self.calls, self.objects = None, [], {}
