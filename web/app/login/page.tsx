@@ -20,7 +20,7 @@ export default function LoginPage() {
         : await supabase.auth.signUp({ email, password });
     setBusy(false);
     if (error) return setError(error.message);
-    router.push("/transactions");
+    router.push("/dashboard");
   }
 
   return (
@@ -41,7 +41,7 @@ export default function LoginPage() {
             autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="rounded border px-3 py-2"
+            className="rounded border border-border bg-background px-3 py-2"
           />
         </label>
         <label className="flex flex-col gap-1 text-sm">
@@ -53,7 +53,7 @@ export default function LoginPage() {
             autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="rounded border px-3 py-2"
+            className="rounded border border-border bg-background px-3 py-2"
           />
         </label>
         {error && (
@@ -61,14 +61,14 @@ export default function LoginPage() {
             {error}
           </p>
         )}
-        <button disabled={busy} className="rounded bg-black px-3 py-2 text-white disabled:opacity-50">
+        <button disabled={busy} className="rounded bg-foreground px-3 py-2 text-background disabled:opacity-50">
           Sign in
         </button>
         <button
           type="button"
           disabled={busy}
           onClick={() => submit("signup")}
-          className="rounded border px-3 py-2 disabled:opacity-50"
+          className="rounded border border-border bg-background px-3 py-2 disabled:opacity-50"
         >
           Create account
         </button>

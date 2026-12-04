@@ -66,6 +66,18 @@ cp .env.example .env.local      # in web/
 
 The admin retraining test needs the service key in the environment, for tests only (the API never uses it): set `SUPABASE_SERVICE_ROLE_KEY` to `SERVICE_ROLE_KEY` from `npx supabase status -o env`, or that one test is skipped.
 
+## Web app
+
+Open http://localhost:3000, sign in (or create an account), and the dashboard at `/dashboard` has:
+
+- **Empty state:** one click loads the 150-row demo statement, or drop your own CSV/PDF.
+- **Two-step upload:** the file is parsed for a preview (rows, payment modes, money in/out, unreadable rows) and saved only after **Confirm & import**.
+- **Summary and charts:** income, spend, net savings and flagged count in INR (`en-IN` grouping); monthly spend by category (click a bar or legend entry to filter the table) and income vs spend by month.
+- **Flagged transactions** with the detector's reason, and a **review queue** of rows the model is under 65% sure about: press 1-7 to pick a category, Enter to accept the guess, S to skip.
+- **Transactions table:** search, category, direction and flagged-only filters plus the page number live in the URL, so back/forward and shared links keep them; change a category inline (saved at once, rolled back if the API refuses).
+
+Code: `web/lib/api.ts` (typed API client; adds the Supabase token and turns 401/409/413/416/422 into readable errors), `web/components/{dashboard,upload,transactions}/`.
+
 Synthetic statement + ground-truth labels (never use other people's real statements):
 
 ```bash

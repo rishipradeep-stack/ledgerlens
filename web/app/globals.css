@@ -3,11 +3,29 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  --card: #f7f7f7;
+  --muted: #666666;
+  --border: #e3e3e3;
+  --critical: #c42b2c;
+  --good: #006c10;
+  /* Chart series: a fixed, colour-blind-checked order (one slot per category, never cycled). */
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-critical: var(--critical);
+  --color-good: var(--good);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
@@ -16,11 +34,27 @@
   :root {
     --background: #0a0a0a;
     --foreground: #ededed;
+    --card: #191919;
+    --muted: #9c9c9c;
+    --border: #2e2e2e;
+    --critical: #eb6263;
+    --good: #0aac23;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+    --series-5: #e24d8b;
+    --series-6: #0aac23;
+    --series-7: #9887ef;
   }
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
 }
