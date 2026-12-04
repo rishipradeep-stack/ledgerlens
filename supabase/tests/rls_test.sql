@@ -2,7 +2,7 @@
 -- Proves user B can never read, change or forge user A's data, and that imports are atomic and deduplicated.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(20);
+select plan(22);
 
 insert into auth.users (id, email) values
   ('11111111-1111-1111-1111-111111111111', 'a@test.local'),
@@ -59,15 +59,23 @@ select throws_ok(
 select is(
   (select public.import_statement('mar.csv', null, 'hash-mar', '[
      {"txn_date":"2026-03-01","raw_narration":"POS LUXE DUBAI","clean_merchant":"Luxe","payment_mode":"CARD","txn_type":"DEBIT","amount":48999,"balance":1,
-      "category":"Shopping","confidence_score":0.91,"is_anomaly":true,"anomaly_reason":"39x your typical Shopping spend"}
+      "category":"Shopping","confidence_score":0.91,"prediction_source":"ml","is_anomaly":true,"anomaly_reason":"39x your typical Shopping spend"}
    ]'::jsonb) ->> 'anomalies')::int,
   1, 'import stores model category, confidence and anomaly flag');
+
+select is((select prediction_source from public.transactions where clean_merchant = 'Luxe'), 'ml',
+  'import stores which tier of the categorizer chose the category');
+
+select throws_ok($$update public.transactions set prediction_source = 'rule'$$, '42501', null,
+  'users cannot rewrite which tier chose a category');
 
 select is((select count(*)::int from public.category_feedback()), 0,
   'a normal user cannot read the correction feed used for retraining');
 
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","app_metadata":{"role":"admin"}}';
-select is((select array_agg(category) from public.category_feedback()), array['Food & Dining'],
+-- Filtered to this test's row: the feed covers every user, so a dev database with real corrections still passes.
+select is((select array_agg(row(txn_type, category)::text) from public.category_feedback()
+           where raw_narration = 'UPI/418293841/SWIGGY/OKICICI'), array['(DEBIT,"Food & Dining")'],
   'an admin gets corrections (narration, direction, category only)');
 reset request.jwt.claims;
 

@@ -28,7 +28,8 @@ class PredictRequest(BaseModel):
 class Prediction(BaseModel):
     raw_narration: str
     category: str
-    confidence: float
+    confidence: float | None  # None for LLM answers, which have no calibrated score
+    source: Literal["rule", "ml", "llm"]
 
 
 class ModelInfo(BaseModel):
@@ -55,7 +56,10 @@ def _info(artifact: dict) -> dict:
 def predict(body: PredictRequest, _user: CurrentUser = Depends(predict_limit)):
     """Try the categorizer on any narration without saving anything."""
     rows = [t.model_dump() for t in body.transactions]
-    return [{"raw_narration": r["raw_narration"], "category": c, "confidence": p} for r, (c, p) in zip(rows, categorize(rows), strict=True)]
+    return [
+        {"raw_narration": r["raw_narration"], "category": c, "confidence": p, "source": s}
+        for r, (c, p, s) in zip(rows, categorize(rows), strict=True)
+    ]
 
 
 @router.get("/model", response_model=ModelInfo)

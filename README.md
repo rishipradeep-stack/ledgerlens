@@ -7,7 +7,12 @@ Bank-statement intelligence for Indian users. Upload a CSV or PDF statement and 
 ## Key features
 
 - **Statement parsing:** Indian bank CSV and PDF statements, including password-protected PDFs, plus UPI, NEFT, RTGS, IMPS, ACH, ATM, card and cheque narrations. Each row gets a date, raw narration, clean merchant name, payment mode, debit/credit, amount and balance. Overlapping statements don't create duplicates, and the same file can't be imported twice.
-- **Auto-categorisation (ML):** TF-IDF (words + character n-grams) feeding a calibrated LinearSVC. It predicts 7 categories with a 0–1 confidence: Food & Dining, Travel & Commute, Shopping, Bills & Utilities, Transfers & UPI, Salary & Income, Subscriptions.
+- **Merchant normalization:** about 60 Indian brands are recognised from their legal or parent names and from truncated UPI strings, so `BUNDL TECHNOLOGIES` becomes Swiggy, `ETERNAL LTD` and `ZOMATOPAY` become Zomato, and `APOLLO PHA` becomes Apollo Pharmacy ([`api/app/ml/normalizer.py`](api/app/ml/normalizer.py)).
+- **Three-tier categorisation:** the 7 categories are Food & Dining, Travel & Commute, Shopping, Bills & Utilities, Transfers & UPI, Salary & Income and Subscriptions. Each row records which tier chose its category (`prediction_source`), and the table shows it as a Rule, ML or LLM pill.
+  1. **Rules:** known brands (debits only) and exact keywords such as SALARY, RENT or ATM settle the category at 0.99 confidence.
+  2. **ML:** for anything else, TF-IDF (words + character n-grams) feeding a calibrated LinearSVC gives a category with a 0–1 confidence.
+  3. **Local LLM (optional):** guesses under 65% confidence go to a local Ollama model in batches of 20. The reply is constrained by a JSON schema to the 7 category names. If Ollama is off, slow or gives an odd answer, the ML guess stays.
+- **Recurring subscriptions:** finds charges from the same merchant, within 10% of the same amount, billed on about the same date every month or year for 3+ charges. The dashboard card shows each one, its next expected date, and the total monthly and yearly cost. A double charge in one cycle doesn't hide a subscription; same-priced purchases on drifting dates don't count.
 - **Anomaly detection:** same-day duplicate charges, and spending spikes found by a per-user Isolation Forest (z-score below 20 debits). A spike is flagged only if it's at least 3x your median for that category, so one big purchase can't hide itself. Recurring payments are never flagged as spikes.
 - **Active-learning corrections:** a review queue shows every row the model is under 65% sure about. Press 1–7 to pick a category, Enter to accept the guess, S to skip. Each correction is kept next to the model's original guess. An admin can retrain on everyone's corrections, and the new model replaces the old one only if it scores at least as well.
 - **Analytics dashboard:** income, spend, net savings and flagged count in INR (`en-IN` grouping), plus monthly spend by category (click a bar to filter) and income vs spend. A transactions table has search and filters kept in the URL and inline category editing. Uploads are two-step: parse and preview first, then **Confirm & import**.
@@ -18,7 +23,8 @@ Bank-statement intelligence for Indian users. Upload a CSV or PDF statement and 
 flowchart LR
     B([Browser]) --> W["Next.js 16 web app<br/>React 19 · Tailwind 4 · Recharts<br/>localhost:3000"]
     W -- "email + password sign-in" --> AUTH
-    W -- "REST, Authorization: Bearer JWT" --> API["FastAPI · localhost:8000<br/>parser · TF-IDF + LinearSVC · Isolation Forest"]
+    W -- "REST, Authorization: Bearer JWT" --> API["FastAPI · localhost:8000<br/>parser · rules → TF-IDF + LinearSVC → LLM<br/>Isolation Forest · subscriptions"]
+    API -. "optional: unsure narrations only" .-> OL["Ollama · localhost:11434<br/>OpenAI-compatible API"]
     API -- "verify JWT locally (JWKS, cached)" --> AUTH
     API -- "every query runs as the signed-in user" --> PG
     API -. "cloud only: signed model file" .-> ST
@@ -203,6 +209,8 @@ Prefer an activated venv? Run `source .venv/bin/activate` (macOS/Linux) or `.ven
    update auth.users set raw_app_meta_data = raw_app_meta_data || '{"role": "admin"}' where email = 'you@example.com';
    ```
 
+**Optional: local LLM tier.** Install [Ollama](https://ollama.com), run `ollama pull qwen3:8b` (or `llama3.2` on smaller machines), then set `OLLAMA_MODEL=qwen3:8b` in `api/.env` and restart the API. New imports send only the model's unsure rows to it; the dashboard's ML/LLM pills show which tier chose each category. Leave `OLLAMA_MODEL` empty to turn it off. `OLLAMA_BASE_URL` defaults to `http://localhost:11434/v1`. If you point it at another machine, narrations leave yours.
+
 **To try the API in Swagger without the web app:**
 1. From `api/`, run `.venv\Scripts\python scripts\dev_token.py` (macOS/Linux: `.venv/bin/python scripts/dev_token.py`). It prints an access token for a local test user; add `other` to the command for a second user.
 2. Open http://localhost:8000/docs → **Authorize** → paste the token.
@@ -211,8 +219,8 @@ Prefer an activated venv? Run `source .venv/bin/activate` (macOS/Linux) or `.ven
 
 | Suite | Command | Covers |
 |---|---|---|
-| Database | `npx supabase test db` | RLS isolation, atomic and deduplicated imports, model-bucket permissions (29 pgTAP checks) |
-| API | `.venv\Scripts\python -m pytest -q` (from `api/`) | parser, ML, anomalies, retrain guardrail, CORS, rate limits, body cap, end-to-end tests against local Supabase |
+| Database | `npx supabase test db` | RLS isolation, atomic and deduplicated imports, model-bucket permissions, prediction source (31 pgTAP checks) |
+| API | `.venv\Scripts\python -m pytest -q` (from `api/`) | parser, brand normalizer, rule/ML/LLM cascade (Ollama mocked, including offline), subscriptions, anomalies, retrain guardrail, CORS, rate limits, body cap, end-to-end tests against local Supabase |
 | API lint | `.venv\Scripts\python -m ruff check .` | |
 | Web | `npm run lint`, `npx tsc --noEmit`, `npm run build` (from `web/`) | |
 
@@ -236,7 +244,8 @@ All routes except `/health` need `Authorization: Bearer <Supabase access token>`
 | `POST` | `/api/demo/seed` | user | Loads the 150-row demo statement with 5 planted anomalies. `409` if already loaded |
 | `GET` | `/api/transactions` | user | Your transactions, newest first, as `{items, total, limit, offset}`. Filters: `limit`, `offset`, `category`, `txn_type`, `is_anomaly`, `start_date`, `end_date`, `search` |
 | `PATCH` | `/api/transactions/{txn_id}/category` | user | Body `{"category": "Food & Dining"}`. Stored as `user_corrected_category`; the model's guess is kept for retraining |
-| `POST` | `/api/ml/predict` | user, 30/min | Categorises up to 100 narrations (`{"transactions": [{"raw_narration": "...", "txn_type": "DEBIT"}]}`) without saving |
+| `GET` | `/api/subscriptions` | user | Recurring charges in your debits, as `{subscriptions, monthly_total, annual_total, as_of}`. Each one has merchant, cadence, typical amount, monthly/annual cost, last and next expected charge |
+| `POST` | `/api/ml/predict` | user, 30/min | Runs the 3-tier cascade on up to 100 narrations (`{"transactions": [{"raw_narration": "...", "txn_type": "DEBIT"}]}`) without saving. Each result has `category`, `confidence` (`null` for LLM answers) and `source` (`rule`, `ml` or `llm`) |
 | `GET` | `/api/ml/model` | user | The current model: kind, macro F1, training rows, feedback rows, trained at |
 | `POST` | `/api/ml/retrain-from-feedback` | **admin** | Retrains on synthetic data plus every user's corrections. Promotes the new model only if its macro F1 doesn't drop (`?force=true` overrides); before/after scores are logged |
 
@@ -253,5 +262,7 @@ All routes except `/health` need `Authorization: Bearer <Supabase access token>`
 ## Known limits
 
 - Unfamiliar merchant names are the main source of wrong categories (see the 0.66 above); corrections plus retraining are the fix.
+- An LLM answer has no calibrated confidence, so those rows stay in the review queue until you confirm them. On a CPU-only machine an 8B model can add tens of seconds to an import.
+- Subscriptions need 3 charges on schedule: 3 months of statements for a monthly one, 2+ years for a yearly one. Detection is relative to your newest debit, not today, and reads at most your newest 1,000 debits.
 - Rate-limit counters live in the API process: fine for one instance, but they reset on restart.
 - Retraining reads at most 1,000 feedback rows (Supabase's default page size).

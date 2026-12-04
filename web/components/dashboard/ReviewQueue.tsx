@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Check, ListChecks } from "lucide-react";
 import { api, type ModelInfo, type Transaction } from "@/lib/api";
-import { CATEGORIES, categoryColor, formatDate, inrExact, LOW_CONFIDENCE } from "@/lib/format";
+import { CATEGORIES, categoryColor, formatDate, inrExact, LOW_CONFIDENCE, predictionNote } from "@/lib/format";
 
 type Props = { transactions: Transaction[]; onCorrect: (txn: Transaction, category: string) => Promise<void> };
 
@@ -70,7 +70,7 @@ export default function ReviewQueue({ transactions, onCorrect }: Props) {
             <p className="break-all font-mono text-xs text-muted">{current.raw_narration}</p>
             <p className="mt-1 text-sm">
               Model guess: <strong>{current.category ?? "none"}</strong>{" "}
-              <span className="text-muted">({Math.round((current.confidence_score ?? 0) * 100)}% sure) · {formatDate(current.txn_date)}</span>
+              <span className="text-muted">({predictionNote(current)}) · {formatDate(current.txn_date)}</span>
             </p>
           </div>
           <div className="grid grid-cols-2 gap-2">

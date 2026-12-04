@@ -12,6 +12,8 @@ from datetime import date, datetime
 
 import pdfplumber
 
+from app.ml.normalizer import match_brand
+
 # Header names differ by bank. Headers are compared as lowercase letters only:
 # "Withdrawal Amt." -> "withdrawalamt", "Withdrawal Amount (INR )" -> "withdrawalamountinr".
 COLUMN_ALIASES = {
@@ -173,6 +175,9 @@ def clean_merchant(narration: str, mode: str) -> str:
     text = narration.upper()
     if mode == "ATM":
         return "ATM Cash"
+    brand = match_brand(narration)  # "BUNDL TECHNOLOGIES" -> "Swiggy", so one brand groups as one merchant
+    if brand:
+        return brand.name
     if mode == "CARD":  # "POS 4312XXXXXXXX1234 AMAZON PAY" -> "AMAZON PAY"
         name = CARD_MASK.sub("", re.sub(r"^\S+\s+", "", text))
     else:  # UPI/NEFT/IMPS/ACH: split on / and -, keep the first token that isn't a ref, handle, IFSC or keyword

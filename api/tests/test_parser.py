@@ -14,10 +14,12 @@ client = TestClient(app)
     "narration, mode, merchant",
     [
         ("UPI/418293841/SWIGGY/OKICICI", "UPI", "Swiggy"),
-        ("UPI/99281723/IRCTC/OKSBI", "UPI", "Irctc"),
-        ("UPI-AMAZON PAY-amazonpay@apl-UTIB0000100-412345678901-PAYMENT", "UPI", "Amazon Pay"),
+        ("UPI/99281723/IRCTC/OKSBI", "UPI", "IRCTC"),
+        ("UPI-AMAZON PAY-amazonpay@apl-UTIB0000100-412345678901-PAYMENT", "UPI", "Amazon"),
         ("TO TRANSFER-UPI/DR/412345678901/ZOMATO/YESB/zomato@ybl/Payment", "UPI", "Zomato"),
-        ("POS 4312XXXXXXXX1234 AMAZON PAY", "CARD", "Amazon Pay"),
+        ("POS 4312XXXXXXXX1234 AMAZON PAY", "CARD", "Amazon"),
+        ("UPI/77123/BUNDL TECHNOLOGIES/YBL", "UPI", "Swiggy"),  # legal name -> brand
+        ("POS 4312XXXXXXXX1234 APOLLO PHA", "CARD", "Apollo Pharmacy"),  # cut short by the bank
         ("NEFT-CR-HDFC0000123-ACME TECH PVT LTD-SALARY JAN2026", "NEFT", "Acme Tech"),
         ("IMPS-811956239313-RAMESH KUMAR-SBIN-XXXXXXX4821-RENT", "IMPS", "Ramesh Kumar"),
         ("ACH-DR-NETFLIX-1234567", "ACH", "Netflix"),

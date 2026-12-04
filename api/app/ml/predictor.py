@@ -1,11 +1,15 @@
-"""Loads the categorizer once and predicts (category, confidence) for parsed transactions."""
+"""Loads the categorizer once and runs the 3-tier cascade: rules -> ML model -> optional local LLM."""
 
 import threading
 
 import joblib
 import sklearn
 
+from app.ml import llm
+from app.ml.normalizer import RULE_CONFIDENCE, rule_category
 from app.ml.train_categorizer import model_input, model_path, save, train
+
+LLM_BELOW = 0.65  # ML guesses less sure than this go to the local LLM (same bar as the UI's review queue)
 
 _lock = threading.Lock()
 _loaded: dict = {"mtime": None, "artifact": None}
@@ -27,11 +31,29 @@ def get_artifact() -> dict:
         return _loaded["artifact"]
 
 
-def categorize(rows: list[dict]) -> list[tuple[str, float]]:
-    """rows need raw_narration and txn_type. Returns (category, confidence 0-1) per row."""
-    if not rows:
-        return []
+def categorize(rows: list[dict]) -> list[tuple[str, float | None, str]]:
+    """rows need raw_narration and txn_type. Returns (category, confidence, source) per row, source being
+    'rule', 'ml' or 'llm'. LLM answers carry no confidence: a chat model's self-rating isn't calibrated,
+    so they stay in the review queue for the user to confirm."""
+    results: list = [None] * len(rows)
+    to_model = []
+    for i, r in enumerate(rows):
+        category = rule_category(r["raw_narration"], r["txn_type"])
+        if category:
+            results[i] = (category, RULE_CONFIDENCE, "rule")
+        else:
+            to_model.append(i)
+    if not to_model:
+        return results
+
     pipeline = get_artifact()["pipeline"]
-    proba = pipeline.predict_proba([model_input(r["raw_narration"], r["txn_type"]) for r in rows])
-    best = proba.argmax(axis=1)
-    return [(str(pipeline.classes_[i]), round(float(p[i]), 3)) for i, p in zip(best, proba, strict=True)]
+    proba = pipeline.predict_proba([model_input(rows[i]["raw_narration"], rows[i]["txn_type"]) for i in to_model])
+    for i, p in zip(to_model, proba, strict=True):
+        best = p.argmax()
+        results[i] = (str(pipeline.classes_[best]), round(float(p[best]), 3), "ml")
+
+    unsure = [i for i in to_model if results[i][1] < LLM_BELOW]
+    for i, category in zip(unsure, llm.classify([rows[i] for i in unsure]), strict=True):
+        if category:  # None: LLM off, unreachable or unsure -> keep the ML guess
+            results[i] = (category, None, "llm")
+    return results
