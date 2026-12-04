@@ -67,3 +67,4 @@ def rate_limit(max_calls: int, per_seconds: float):
 
 statement_limit = rate_limit(10, 60)  # shared by preview + upload: a statement takes both calls
 predict_limit = rate_limit(30, 60)  # up to 100 narrations per call
+ask_limit = rate_limit(10, 60)  # each question is an LLM call plus a query

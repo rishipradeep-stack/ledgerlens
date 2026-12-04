@@ -70,6 +70,18 @@ export type SubscriptionSummary = {
   as_of: string | null; // newest debit: detection is relative to it, not to today
 };
 
+export type ChartType = "metric" | "bar_chart" | "pie_chart" | "table";
+
+export type AskResult = {
+  question: string;
+  answer: string; // built by the API from the rows, never written by the LLM
+  title: string;
+  sql: string; // exactly what ran
+  chart_type: ChartType;
+  unit: "inr" | "count" | "none";
+  rows: Record<string, string | number | boolean | null>[];
+};
+
 export type ModelInfo = { kind: string; macro_f1: number; n_train: number; n_feedback: number; trained_at: string };
 
 export type TransactionFilters = {
@@ -85,6 +97,7 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    public detail?: unknown, // FastAPI's `detail`, e.g. {message, sql} from /api/ask
   ) {
     super(message);
   }
@@ -123,7 +136,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     const text = res.status === 401 ? FALLBACK[401] : detailText(body?.detail);
-    throw new ApiError(res.status, text ?? FALLBACK[res.status] ?? `Request failed (HTTP ${res.status})`);
+    throw new ApiError(res.status, text ?? FALLBACK[res.status] ?? `Request failed (HTTP ${res.status})`, body?.detail);
   }
   return res.json() as Promise<T>;
 }
@@ -178,6 +191,14 @@ export const api = {
 
   subscriptions() {
     return request<SubscriptionSummary>("/api/subscriptions");
+  },
+
+  ask(question: string) {
+    return request<AskResult>("/api/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+    });
   },
 
   modelInfo() {
