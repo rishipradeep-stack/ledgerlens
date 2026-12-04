@@ -152,7 +152,8 @@ def test_other_user_sees_and_changes_nothing(alice):
 
 def test_saved_rows_have_predictions_and_anomaly_reasons(alice):
     rows = client.get("/api/transactions", headers=alice, params={"limit": 200}).json()["items"]
-    assert all(t["category"] and 0 < t["confidence_score"] <= 1 for t in rows)
+    assert all(t["category"] and 0 < t["confidence_score"] <= 1 and t["prediction_source"] in ("rule", "ml") for t in rows)
+    assert {t["prediction_source"] for t in rows} == {"rule", "ml"}  # known brands skip the model
     flagged = client.get("/api/transactions", headers=alice, params={"is_anomaly": True}).json()
     assert flagged["total"] == 5 and all(t["anomaly_reason"] for t in flagged["items"])
 
@@ -160,8 +161,19 @@ def test_saved_rows_have_predictions_and_anomaly_reasons(alice):
 def test_predict_endpoint(alice):
     r = client.post("/api/ml/predict", headers=alice,
                     json={"transactions": [{"raw_narration": "UPI/1/SWIGGYINSTAMART/OKICICI", "txn_type": "DEBIT"}]})
-    assert r.status_code == 200 and r.json()[0]["category"] == "Food & Dining"
+    assert r.status_code == 200 and r.json()[0]["category"] == "Food & Dining" and r.json()[0]["source"] == "rule"
     assert client.get("/api/ml/model", headers=alice).json()["macro_f1"] > 0.5
+
+
+def test_subscriptions(alice):
+    body = client.get("/api/subscriptions", headers=alice).json()
+    assert {(s["merchant"], s["amount"], s["cadence"]) for s in body["subscriptions"]} == {
+        ("Netflix", 649, "monthly"), ("Spotify", 139, "monthly"), ("YouTube Premium", 149, "monthly"),
+        ("Ramesh Kumar", 22000, "monthly"),  # rent paid to the landlord every month
+    }
+    assert body["monthly_total"] == 649 + 139 + 149 + 22000 and body["as_of"] == "2026-03-27"
+    assert client.get("/api/subscriptions", headers=_new_user()).json() == {
+        "subscriptions": [], "monthly_total": 0, "annual_total": 0, "as_of": None}
 
 
 def test_retrain_is_admin_only(alice):

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { LogOut } from "lucide-react";
-import { api, ApiError, type StatementSummary, type Transaction } from "@/lib/api";
+import { api, ApiError, type StatementSummary, type SubscriptionSummary, type Transaction } from "@/lib/api";
 import { supabase } from "@/lib/supabase";
 import AnomaliesPanel from "@/components/dashboard/AnomaliesPanel";
 import EmptyState from "@/components/dashboard/EmptyState";
@@ -11,6 +11,7 @@ import IncomeExpenseChart from "@/components/dashboard/IncomeExpenseChart";
 import KpiCards from "@/components/dashboard/KpiCards";
 import ReviewQueue from "@/components/dashboard/ReviewQueue";
 import SpendByCategoryChart from "@/components/dashboard/SpendByCategoryChart";
+import SubscriptionsCard from "@/components/dashboard/SubscriptionsCard";
 import TransactionsTable from "@/components/transactions/TransactionsTable";
 import UploadZone from "@/components/upload/UploadZone";
 
@@ -21,6 +22,7 @@ export default function Dashboard() {
   const pathname = usePathname();
   const params = useSearchParams();
   const [all, setAll] = useState<Transaction[] | null>(null); // every row: feeds totals, charts and queues
+  const [subs, setSubs] = useState<SubscriptionSummary | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [version, setVersion] = useState(0); // bumped after an import so the table refetches
@@ -35,7 +37,9 @@ export default function Dashboard() {
 
   const reload = useCallback(async () => {
     try {
-      setAll(await api.allTransactions());
+      const [rows, recurring] = await Promise.all([api.allTransactions(), api.subscriptions()]);
+      setAll(rows);
+      setSubs(recurring);
       setLoadError(null);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) return router.replace("/login");
@@ -169,6 +173,7 @@ export default function Dashboard() {
             />
             <ReviewQueue transactions={all} onCorrect={correct} />
           </div>
+          <SubscriptionsCard summary={subs} />
           <TransactionsTable
             params={params}
             setFilters={setFilters}

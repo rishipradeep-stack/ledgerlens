@@ -14,6 +14,7 @@ from app.auth import CurrentUser, get_current_user, statement_limit
 from app.database import user_client
 from app.ml.anomaly import detect
 from app.ml.predictor import categorize
+from app.ml.subscriptions import detect_subscriptions
 from app.parser import parse_statement
 
 router = APIRouter(prefix="/api", tags=["statements & transactions"])
@@ -22,7 +23,7 @@ MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # statements are small; this stops huge uplo
 DEMO_STATEMENT = Path(__file__).parent.parent / "demo" / "demo_statement.csv"  # from ml/generate_sample.py
 COLUMNS = (
     "id,statement_id,txn_date,raw_narration,clean_merchant,payment_mode,txn_type,amount,balance,"
-    "category,confidence_score,user_corrected_category,effective_category,is_anomaly,anomaly_reason,created_at"
+    "category,confidence_score,prediction_source,user_corrected_category,effective_category,is_anomaly,anomaly_reason,created_at"
 )
 
 
@@ -52,6 +53,7 @@ class TransactionOut(BaseModel):
     balance: float | None
     category: str | None  # the model's prediction
     confidence_score: float | None
+    prediction_source: Literal["rule", "ml", "llm"] | None  # which tier of the cascade chose `category`
     user_corrected_category: str | None
     effective_category: str | None
     is_anomaly: bool
@@ -64,6 +66,25 @@ class TransactionPage(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class Subscription(BaseModel):
+    merchant: str
+    category: str | None
+    cadence: Literal["monthly", "yearly"]
+    amount: float  # a typical charge
+    monthly_amount: float
+    annual_amount: float
+    charges: int  # charges seen on schedule
+    last_charge: date
+    next_expected: date
+
+
+class SubscriptionSummary(BaseModel):
+    subscriptions: list[Subscription]
+    monthly_total: float
+    annual_total: float
+    as_of: date | None  # newest debit in your data: detection is relative to it, not to today
 
 
 class CategoryUpdate(BaseModel):
@@ -79,8 +100,8 @@ def _import(user: CurrentUser, content: bytes, filename: str, bank_name: str | N
         raise HTTPException(422, {"message": "No transactions found in this file", "warnings": warnings})
     db = user_client(user.token)
 
-    for t, (category, confidence) in zip(transactions, categorize(transactions), strict=True):
-        t.update(category=category, confidence_score=confidence)
+    for t, (category, confidence, source) in zip(transactions, categorize(transactions), strict=True):
+        t.update(category=category, confidence_score=confidence, prediction_source=source)
     # Anomalies are judged against this user's own history, not other people's spending.
     # shortcut: last 1000 debits (Supabase's default row cap); page through if users keep years of data.
     history = (
@@ -165,6 +186,25 @@ def list_transactions(
             raise HTTPException(416, e.details) from e
         raise
     return {"items": res.data, "total": res.count or 0, "limit": limit, "offset": offset}
+
+
+@router.get("/subscriptions", response_model=SubscriptionSummary)
+def list_subscriptions(user: CurrentUser = Depends(get_current_user)):
+    """Recurring charges found in your debits: same merchant, amount within 10%, monthly or yearly, 3+ charges."""
+    # shortcut: newest 1000 debits (Supabase's default row cap), about 2-3 years for most people; page through if needed.
+    rows = (
+        user_client(user.token).table("transactions")
+        .select("txn_date,clean_merchant,amount,category:effective_category")
+        .eq("user_id", user.id).eq("txn_type", "DEBIT").order("txn_date", desc=True).limit(1000).execute().data
+    )
+    debits = [{**r, "txn_date": date.fromisoformat(r["txn_date"]), "amount": float(r["amount"])} for r in rows]
+    subs = detect_subscriptions(debits)
+    return {
+        "subscriptions": subs,
+        "monthly_total": round(sum(s["monthly_amount"] for s in subs), 2),
+        "annual_total": round(sum(s["annual_amount"] for s in subs), 2),
+        "as_of": max((d["txn_date"] for d in debits), default=None),
+    }
 
 
 @router.patch("/transactions/{txn_id}/category", response_model=TransactionOut)

@@ -19,7 +19,7 @@ def demo():
     txns, _ = parse_statement(DEMO, "demo.csv")
     labels = generate(150, 3, 42)  # same seed that produced demo_statement.csv
     assert len(txns) == len(labels)
-    for t, (category, _) in zip(txns, categorize(txns), strict=True):
+    for t, (category, _, _) in zip(txns, categorize(txns), strict=True):
         t["category"] = category
     return txns, labels
 
@@ -41,9 +41,9 @@ def test_model_scores_on_unseen_merchants():
     ("UPI/77123/OLACABS/YBL", "DEBIT", "Travel & Commute"),
 ])
 def test_known_patterns(narration, txn_type, category):
-    [(predicted, confidence)] = categorize([{"raw_narration": narration, "txn_type": txn_type}])
+    [(predicted, confidence, source)] = categorize([{"raw_narration": narration, "txn_type": txn_type}])
     assert predicted == category
-    assert 0 < confidence <= 1
+    assert 0 < confidence <= 1 and source in ("rule", "ml")
 
 
 def test_demo_statement_categories(demo):

@@ -6,6 +6,8 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 export type TxnType = "DEBIT" | "CREDIT";
 
+export type PredictionSource = "rule" | "ml" | "llm";
+
 export type Transaction = {
   id: string;
   statement_id: string;
@@ -17,7 +19,8 @@ export type Transaction = {
   amount: number;
   balance: number | null;
   category: string | null; // the model's guess
-  confidence_score: number | null;
+  confidence_score: number | null; // null for LLM answers: they have no calibrated score
+  prediction_source: PredictionSource | null; // which tier of the categorizer chose `category`
   user_corrected_category: string | null; // the user's fix
   effective_category: string | null; // what to show: the fix if any, else the guess
   is_anomaly: boolean;
@@ -46,6 +49,25 @@ export type StatementSummary = {
   duplicates_skipped: number;
   anomalies: number;
   warnings: string[];
+};
+
+export type Subscription = {
+  merchant: string;
+  category: string | null;
+  cadence: "monthly" | "yearly";
+  amount: number; // a typical charge
+  monthly_amount: number;
+  annual_amount: number;
+  charges: number;
+  last_charge: string; // YYYY-MM-DD
+  next_expected: string;
+};
+
+export type SubscriptionSummary = {
+  subscriptions: Subscription[];
+  monthly_total: number;
+  annual_total: number;
+  as_of: string | null; // newest debit: detection is relative to it, not to today
 };
 
 export type ModelInfo = { kind: string; macro_f1: number; n_train: number; n_feedback: number; trained_at: string };
@@ -152,6 +174,10 @@ export const api = {
 
   seedDemo() {
     return request<StatementSummary>("/api/demo/seed", { method: "POST" });
+  },
+
+  subscriptions() {
+    return request<SubscriptionSummary>("/api/subscriptions");
   },
 
   modelInfo() {

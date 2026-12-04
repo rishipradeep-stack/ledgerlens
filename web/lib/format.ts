@@ -18,6 +18,15 @@ export const categoryColor = (category: string) => {
 // Rows the model was unsure about go to the review queue.
 export const LOW_CONFIDENCE = 0.65;
 
+// Which tier of the categorizer chose a category, in words.
+export function predictionNote(t: { prediction_source: string | null; confidence_score: number | null }) {
+  if (t.prediction_source === "rule") return "known merchant rule";
+  if (t.prediction_source === "llm") return "suggested by the local LLM";
+  return t.confidence_score === null ? "model guess" : `model ${Math.round(t.confidence_score * 100)}% sure`;
+}
+
+export const SOURCE_LABEL: Record<string, string> = { rule: "Rule", ml: "ML", llm: "LLM" };
+
 // Indian grouping: 1,85,000
 const rupees = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
 const rupeesExact = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
