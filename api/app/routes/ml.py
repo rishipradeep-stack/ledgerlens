@@ -1,0 +1,86 @@
+import logging
+import threading
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from app.auth import CurrentUser, get_current_user, require_admin
+from app.database import user_client
+from app.ml.predictor import categorize, get_artifact
+from app.ml.train_categorizer import save, train
+
+router = APIRouter(prefix="/api/ml", tags=["ml"])
+log = logging.getLogger("ledgerlens.ml")
+_retrain_lock = threading.Lock()
+MAX_F1_DROP = 0.02  # a retrained model replaces the current one only if it isn't meaningfully worse
+
+
+class NarrationIn(BaseModel):
+    raw_narration: str = Field(min_length=1, max_length=300, examples=["UPI/418293841/SWIGGYINSTAMART/OKICICI"])
+    txn_type: Literal["DEBIT", "CREDIT"] = "DEBIT"
+
+
+class PredictRequest(BaseModel):
+    transactions: list[NarrationIn] = Field(min_length=1, max_length=100)
+
+
+class Prediction(BaseModel):
+    raw_narration: str
+    category: str
+    confidence: float
+
+
+class ModelInfo(BaseModel):
+    kind: str
+    macro_f1: float  # on merchants the model never saw (grouped cross-validation)
+    n_train: int
+    n_feedback: int
+    trained_at: str
+
+
+class RetrainResult(BaseModel):
+    feedback_rows: int
+    previous: ModelInfo
+    candidate: ModelInfo
+    promoted: bool
+
+
+def _info(artifact: dict) -> dict:
+    return {k: artifact[k] for k in ModelInfo.model_fields}
+
+
+@router.post("/predict", response_model=list[Prediction])
+def predict(body: PredictRequest, _user: CurrentUser = Depends(get_current_user)):
+    """Try the categorizer on any narration without saving anything."""
+    rows = [t.model_dump() for t in body.transactions]
+    return [{"raw_narration": r["raw_narration"], "category": c, "confidence": p} for r, (c, p) in zip(rows, categorize(rows))]
+
+
+@router.get("/model", response_model=ModelInfo)
+def model_info(_user: CurrentUser = Depends(get_current_user)):
+    return _info(get_artifact())
+
+
+@router.post("/retrain-from-feedback", response_model=RetrainResult)
+def retrain_from_feedback(user: CurrentUser = Depends(require_admin)):
+    """Admin only: retrain on synthetic data + every user's category corrections.
+    Admin-only because one shared model serves everyone: an open endpoint would let any user
+    poison it with wrong labels (and burn CPU)."""
+    if not _retrain_lock.acquire(blocking=False):
+        raise HTTPException(409, "A retrain is already running")
+    try:
+        # shortcut: capped at Supabase's 1000-row default; page through when feedback grows past that.
+        feedback = user_client(user.token).rpc("category_feedback").execute().data
+        previous = get_artifact()
+        candidate = train(feedback)
+        promoted = candidate["macro_f1"] >= previous["macro_f1"] - MAX_F1_DROP
+        if promoted:
+            save(candidate)  # the predictor notices the new file and reloads it
+        log.warning(  # warning so it shows in default server logs
+            "retrain: %d feedback rows, macro F1 %.4f -> %.4f, %s",
+            len(feedback), previous["macro_f1"], candidate["macro_f1"], "promoted" if promoted else "kept previous model",
+        )
+        return {"feedback_rows": len(feedback), "previous": _info(previous), "candidate": _info(candidate), "promoted": promoted}
+    finally:
+        _retrain_lock.release()

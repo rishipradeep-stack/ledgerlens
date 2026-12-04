@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from app.auth import CurrentUser, get_current_user
 from app.parser import parse_statement
-from app.routes import transactions
+from app.routes import ml, transactions
 from app.routes.transactions import MAX_UPLOAD_BYTES
 
 app = FastAPI(title="LedgerLens API")
@@ -21,6 +21,7 @@ app.add_middleware(
 )
 
 app.include_router(transactions.router)
+app.include_router(ml.router)
 
 
 class ParsedTransaction(BaseModel):

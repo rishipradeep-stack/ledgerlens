@@ -11,6 +11,9 @@ __pycache__/
 ml/data/
 *.pdf
 
+# trained models are rebuilt from code + seed (python -m app.ml.train_categorizer)
+api/app/ml/models/
+
 # supabase local state
 supabase/.temp/
 supabase/.branches/

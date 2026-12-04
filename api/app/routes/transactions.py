@@ -12,6 +12,8 @@ from pydantic import BaseModel, Field
 
 from app.auth import CurrentUser, get_current_user
 from app.database import user_client
+from app.ml.anomaly import detect
+from app.ml.predictor import categorize
 from app.parser import parse_statement
 
 router = APIRouter(prefix="/api", tags=["statements & transactions"])
@@ -20,7 +22,7 @@ MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # statements are small; this stops huge uplo
 DEMO_STATEMENT = Path(__file__).parent.parent / "demo" / "demo_statement.csv"  # from ml/generate_sample.py
 COLUMNS = (
     "id,statement_id,txn_date,raw_narration,clean_merchant,payment_mode,txn_type,amount,balance,"
-    "category,user_corrected_category,effective_category,is_anomaly,created_at"
+    "category,confidence_score,user_corrected_category,effective_category,is_anomaly,anomaly_reason,created_at"
 )
 
 
@@ -34,6 +36,7 @@ class StatementSummary(BaseModel):
     parsed: int
     inserted: int
     duplicates_skipped: int  # already saved from an overlapping statement
+    anomalies: int
     warnings: list[str]  # rows the parser couldn't read, so nothing is silently lost
 
 
@@ -47,10 +50,12 @@ class TransactionOut(BaseModel):
     txn_type: Literal["DEBIT", "CREDIT"]
     amount: float  # stored as exact numeric(12,2) in Postgres
     balance: float | None
-    category: str | None
+    category: str | None  # the model's prediction
+    confidence_score: float | None
     user_corrected_category: str | None
     effective_category: str | None
     is_anomaly: bool
+    anomaly_reason: str | None
     created_at: datetime
 
 
@@ -72,8 +77,21 @@ def _import(user: CurrentUser, content: bytes, filename: str, bank_name: str | N
         raise HTTPException(400, str(e))
     if not transactions:
         raise HTTPException(422, {"message": "No transactions found in this file", "warnings": warnings})
+    db = user_client(user.token)
+
+    for t, (category, confidence) in zip(transactions, categorize(transactions)):
+        t.update(category=category, confidence_score=confidence)
+    # Anomalies are judged against this user's own history, not other people's spending.
+    # shortcut: last 1000 debits (Supabase's default row cap); page through if users keep years of data.
+    history = (
+        db.table("transactions").select("txn_date,clean_merchant,txn_type,amount,category:effective_category")
+        .eq("user_id", user.id).eq("txn_type", "DEBIT").order("txn_date", desc=True).limit(1000).execute().data
+    )
+    for t, (flag, reason) in zip(transactions, detect(history, transactions)):
+        t.update(is_anomaly=flag, anomaly_reason=reason)
+
     try:
-        saved = user_client(user.token).rpc("import_statement", {
+        saved = db.rpc("import_statement", {
             "p_filename": filename,
             "p_bank_name": bank_name,
             "p_file_hash": hashlib.sha256(content).hexdigest(),
@@ -116,6 +134,7 @@ def list_transactions(
     offset: int = Query(0, ge=0),
     category: str | None = Query(None, max_length=50),
     txn_type: Literal["DEBIT", "CREDIT"] | None = None,
+    is_anomaly: bool | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     search: str | None = Query(None, max_length=100, description="Matches merchant or narration"),
@@ -127,6 +146,8 @@ def list_transactions(
         q = q.eq("effective_category", category)
     if txn_type:
         q = q.eq("txn_type", txn_type)
+    if is_anomaly is not None:
+        q = q.eq("is_anomaly", is_anomaly)
     if start_date:
         q = q.gte("txn_date", start_date.isoformat())
     if end_date:

@@ -14,6 +14,7 @@ bearer = HTTPBearer(auto_error=False, description="Supabase access token. Locall
 class CurrentUser:
     id: str
     token: str  # kept so database calls run as this user (row-level security)
+    is_admin: bool = False  # app_metadata.role == "admin"; only settable with the service key, never by the user
 
 
 def get_current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer)) -> CurrentUser:
@@ -28,4 +29,10 @@ def get_current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer
         raise unauthorized
     if user is None:
         raise unauthorized
-    return CurrentUser(id=user.id, token=creds.credentials)
+    return CurrentUser(id=user.id, token=creds.credentials, is_admin=(user.app_metadata or {}).get("role") == "admin")
+
+
+def require_admin(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+    if not user.is_admin:
+        raise HTTPException(403, "Admins only")
+    return user

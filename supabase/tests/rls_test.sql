@@ -2,7 +2,7 @@
 -- Proves user B can never read, change or forge user A's data, and that imports are atomic and deduplicated.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(15);
+select plan(18);
 
 insert into auth.users (id, email) values
   ('11111111-1111-1111-1111-111111111111', 'a@test.local'),
@@ -17,7 +17,7 @@ select is(
      {"txn_date":"2026-01-05","raw_narration":"UPI/418293841/SWIGGY/OKICICI","clean_merchant":"Swiggy","payment_mode":"UPI","txn_type":"DEBIT","amount":250,"balance":9750},
      {"txn_date":"2026-01-06","raw_narration":"NEFT-ACME-SALARY","clean_merchant":"Acme","payment_mode":"NEFT","txn_type":"CREDIT","amount":85000,"balance":94750}
    ]'::jsonb) - 'statement_id' - 'uploaded_at'),
-  '{"filename":"jan.csv","bank_name":"HDFC","total_credits":85000,"total_debits":250,"parsed":2,"inserted":2,"duplicates_skipped":0}'::jsonb,
+  '{"filename":"jan.csv","bank_name":"HDFC","total_credits":85000,"total_debits":250,"parsed":2,"inserted":2,"duplicates_skipped":0,"anomalies":0}'::jsonb,
   'import saves the statement, its totals and its transactions');
 
 select is(
@@ -56,6 +56,21 @@ select throws_ok(
   $$update public.transactions set amount = 1$$,
   '42501', null, 'users cannot rewrite amounts, only categories');
 
+select is(
+  (select public.import_statement('mar.csv', null, 'hash-mar', '[
+     {"txn_date":"2026-03-01","raw_narration":"POS LUXE DUBAI","clean_merchant":"Luxe","payment_mode":"CARD","txn_type":"DEBIT","amount":48999,"balance":1,
+      "category":"Shopping","confidence_score":0.91,"is_anomaly":true,"anomaly_reason":"39x your typical Shopping spend"}
+   ]'::jsonb) ->> 'anomalies')::int,
+  1, 'import stores model category, confidence and anomaly flag');
+
+select is((select count(*)::int from public.category_feedback()), 0,
+  'a normal user cannot read the correction feed used for retraining');
+
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","app_metadata":{"role":"admin"}}';
+select is((select array_agg(category) from public.category_feedback()), array['Food & Dining'],
+  'an admin gets corrections (narration, direction, category only)');
+reset request.jwt.claims;
+
 select set_config('test.a_statement', (select id::text from public.statements where file_hash = 'hash-jan'), true);
 
 -- act as user B
@@ -74,14 +89,14 @@ select throws_ok(
     values (current_setting('test.a_statement')::uuid, '2026-10-02', 'sneaky', 'X', 'UPI', 'DEBIT', 1)$$,
   '23503', null, 'B cannot attach a transaction to A''s statement, even knowing its id');
 
-update public.transactions set user_corrected_category = 'Other';
+update public.transactions set user_corrected_category = 'Shopping';
 delete from public.transactions;
 
 -- back to A: their rows must be untouched
 set local request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
 select is((select effective_category from public.transactions where clean_merchant = 'Swiggy'), 'Food & Dining',
   'B''s update did not change A''s row');
-select is((select count(*)::int from public.transactions), 4, 'B''s delete did not remove A''s rows');
+select is((select count(*)::int from public.transactions), 5, 'B''s delete did not remove A''s rows');
 
 select * from finish();
 rollback;

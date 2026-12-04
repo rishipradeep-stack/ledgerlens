@@ -55,4 +55,5 @@ jobs:
         working-directory: api
         run: |
           eval "$(supabase status -o env)"
-          SUPABASE_URL="$API_URL" SUPABASE_ANON_KEY="$ANON_KEY" python -m pytest -q tests/test_integration.py
+          # the service key is only used by the tests to create an admin user, never by the API
+          SUPABASE_URL="$API_URL" SUPABASE_ANON_KEY="$ANON_KEY" SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY"             python -m pytest -q tests/test_integration.py

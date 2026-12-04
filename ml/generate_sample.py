@@ -19,22 +19,22 @@ CARD = "4312XXXXXXXX1234"
 PAYER_HANDLES = ["OKICICI", "OKSBI", "OKAXIS", "OKHDFCBANK", "YBL", "PAYTM", "IBL"]
 IFSCS = ["UTIB0000100", "HDFC0000240", "ICIC0000011", "SBIN0001234"]
 
-# merchant -> (category, merchant VPA, typical amount range in INR)
+# merchant -> (category, merchant VPA, typical amount range in INR). Categories match the 7 the model predicts.
 MERCHANTS = {
     "Swiggy": ("Food & Dining", "swiggy.stores@axisbank", (120, 900)),
     "Zomato": ("Food & Dining", "zomato.order@hdfcbank", (150, 1000)),
-    "Blinkit": ("Groceries", "blinkit.grofers@hdfcbank", (80, 1500)),
-    "BigBasket": ("Groceries", "bigbasket@icici", (300, 3000)),
+    "Blinkit": ("Food & Dining", "blinkit.grofers@hdfcbank", (80, 1500)),
+    "BigBasket": ("Food & Dining", "bigbasket@icici", (300, 3000)),
     "Amazon Pay": ("Shopping", "amazonpay@apl", (199, 5000)),
     "Myntra": ("Shopping", "myntra@icici", (400, 4000)),
-    "Uber": ("Transport", "uber.india@hdfcbank", (90, 700)),
-    "Ola": ("Transport", "olacabs@ybl", (80, 600)),
-    "IRCTC": ("Travel", "irctc.uts@sbi", (150, 2500)),
-    "Indian Oil": ("Fuel", "iocl.pump@sbi", (300, 3000)),
+    "Uber": ("Travel & Commute", "uber.india@hdfcbank", (90, 700)),
+    "Ola": ("Travel & Commute", "olacabs@ybl", (80, 600)),
+    "IRCTC": ("Travel & Commute", "irctc.uts@sbi", (150, 2500)),
+    "Indian Oil": ("Travel & Commute", "iocl.pump@sbi", (300, 3000)),
     "Airtel": ("Bills & Utilities", "airtel.payments@airtel", (299, 999)),
     "BESCOM": ("Bills & Utilities", "bescom@billdesk", (600, 2500)),
-    "PVR INOX": ("Entertainment", "pvrinox@icici", (250, 1200)),
-    "Apollo Pharmacy": ("Health", "apollopharmacy@ybl", (100, 2000)),
+    "PVR INOX": ("Shopping", "pvrinox@icici", (250, 1200)),
+    "Apollo Pharmacy": ("Shopping", "apollopharmacy@ybl", (100, 2000)),
 }
 SUBSCRIPTIONS = {"Netflix": 649.0, "Spotify": 139.0, "YouTube Premium": 149.0}
 FRIENDS = ["PRIYA SHARMA", "ARJUN MEHTA", "NEHA REDDY"]
@@ -63,12 +63,12 @@ def generate(rows: int, months: int, seed: int, start: date = date(2026, 1, 1)):
     for ms in month_starts:
         mon = f"{ms:%b%Y}".upper()
         out.append((ms, f"NEFT-CR-HDFC0000123-ACME TECH PVT LTD-SALARY {mon}", ref(rng), 0.0, 85000.0, "Acme Tech", "Salary & Income", "NEFT", 0))
-        out.append((ms + timedelta(days=2), f"IMPS-{ref(rng)}-RAMESH KUMAR-SBIN-XXXXXXX4821-RENT {mon}", ref(rng), 22000.0, 0.0, "Ramesh Kumar", "Rent", "IMPS", 0))
+        out.append((ms + timedelta(days=2), f"IMPS-{ref(rng)}-RAMESH KUMAR-SBIN-XXXXXXX4821-RENT {mon}", ref(rng), 22000.0, 0.0, "Ramesh Kumar", "Bills & Utilities", "IMPS", 0))
         for name, price in SUBSCRIPTIONS.items():
             out.append((ms + timedelta(days=rng.randrange(4, 8)), f"ACH-DR-{name.upper()}-{ref(rng)}", ref(rng), price, 0.0, name, "Subscriptions", "ACH", 0))
-        out.append((ms + timedelta(days=rng.randrange(8, 20)), f"ATW-{CARD}-S1AW{rng.randrange(1000, 9999)}-BANGALORE", ref(rng), float(rng.choice([2000, 3000, 5000])), 0.0, "ATM Cash", "Cash", "ATM", 0))
+        out.append((ms + timedelta(days=rng.randrange(8, 20)), f"ATW-{CARD}-S1AW{rng.randrange(1000, 9999)}-BANGALORE", ref(rng), float(rng.choice([2000, 3000, 5000])), 0.0, "ATM Cash", "Transfers & UPI", "ATM", 0))
         for friend in rng.sample(FRIENDS, 2):
-            out.append((ms + timedelta(days=rng.randrange(0, 28)), f"UPI/{ref(rng)}/{friend}/{rng.choice(PAYER_HANDLES)}", ref(rng), float(rng.randrange(100, 3000)), 0.0, friend.title(), "Transfers", "UPI", 0))
+            out.append((ms + timedelta(days=rng.randrange(0, 28)), f"UPI/{ref(rng)}/{friend}/{rng.choice(PAYER_HANDLES)}", ref(rng), float(rng.randrange(100, 3000)), 0.0, friend.title(), "Transfers & UPI", "UPI", 0))
 
     # Deliberate anomalies (is_anomaly=1) for the Isolation Forest phase
     m1, m2, m3 = month_starts[0], month_starts[min(1, months - 1)], month_starts[-1]
@@ -78,7 +78,7 @@ def generate(rows: int, months: int, seed: int, start: date = date(2026, 1, 1)):
         (m2 + timedelta(days=12), f"POS {CARD} LUXE ELECTRONICS DUBAI AE", ref(rng), 48999.0, 0.0, "Luxe Electronics", "Shopping", "CARD", 1),  # foreign, huge
         (netflix_day, f"ACH-DR-NETFLIX-{ref(rng)}", ref(rng), 649.0, 0.0, "Netflix", "Subscriptions", "ACH", 1),  # duplicate charge...
         (netflix_day, f"ACH-DR-NETFLIX-{ref(rng)}", ref(rng), 649.0, 0.0, "Netflix", "Subscriptions", "ACH", 1),  # ...same day
-        (m3 + timedelta(days=9), f"UPI/{ref(rng)}/QWERTY TRADERS/YBL", ref(rng), 25000.0, 0.0, "Qwerty Traders", "Transfers", "UPI", 1),  # new payee, big
+        (m3 + timedelta(days=9), f"UPI/{ref(rng)}/QWERTY TRADERS/YBL", ref(rng), 25000.0, 0.0, "Qwerty Traders", "Transfers & UPI", "UPI", 1),  # new payee, big
     ]
 
     remaining = rows - len(out)

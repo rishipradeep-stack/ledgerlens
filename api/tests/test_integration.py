@@ -12,6 +12,7 @@ from app.database import load_dotenv  # noqa: F401  (loads api/.env)
 from app.main import app
 
 URL, KEY = os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_ANON_KEY")
+SERVICE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")  # tests only, to make an admin user; the API never uses it
 
 
 def _supabase_up() -> bool:
@@ -25,13 +26,17 @@ pytestmark = pytest.mark.skipif(not _supabase_up(), reason="local Supabase not r
 client = TestClient(app)
 
 
-def _new_user() -> dict:
-    r = httpx.post(
-        f"{URL}/auth/v1/signup",
-        headers={"apikey": KEY},
-        json={"email": f"{uuid.uuid4().hex[:12]}@ledgerlens.test", "password": "local-test-password"},
-    )
+def _new_user(admin: bool = False) -> dict:
+    credentials = {"email": f"{uuid.uuid4().hex[:12]}@ledgerlens.test", "password": "local-test-password"}
+    r = httpx.post(f"{URL}/auth/v1/signup", headers={"apikey": KEY}, json=credentials)
     r.raise_for_status()
+    if admin:
+        service = {"apikey": SERVICE_KEY, "Authorization": f"Bearer {SERVICE_KEY}"}
+        httpx.put(f"{URL}/auth/v1/admin/users/{r.json()['user']['id']}", headers=service,
+                  json={"app_metadata": {"role": "admin"}}).raise_for_status()
+        # sign in again so the new token carries the admin role
+        r = httpx.post(f"{URL}/auth/v1/token?grant_type=password", headers={"apikey": KEY}, json=credentials)
+        r.raise_for_status()
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
@@ -40,7 +45,7 @@ def alice():
     headers = _new_user()
     r = client.post("/api/demo/seed", headers=headers)
     assert r.status_code == 201, r.text
-    assert (r.json()["parsed"], r.json()["inserted"], r.json()["duplicates_skipped"]) == (150, 150, 0)
+    assert (r.json()["parsed"], r.json()["inserted"], r.json()["duplicates_skipped"], r.json()["anomalies"]) == (150, 150, 0, 5)
     return headers
 
 
@@ -106,3 +111,35 @@ def test_other_user_sees_and_changes_nothing(alice):
     txn_id = client.get("/api/transactions", headers=alice, params={"limit": 1}).json()["items"][0]["id"]
     r = client.patch(f"/api/transactions/{txn_id}/category", headers=bob, json={"category": "Other"})
     assert r.status_code == 404
+
+
+def test_saved_rows_have_predictions_and_anomaly_reasons(alice):
+    rows = client.get("/api/transactions", headers=alice, params={"limit": 200}).json()["items"]
+    assert all(t["category"] and 0 < t["confidence_score"] <= 1 for t in rows)
+    flagged = client.get("/api/transactions", headers=alice, params={"is_anomaly": True}).json()
+    assert flagged["total"] == 5 and all(t["anomaly_reason"] for t in flagged["items"])
+
+
+def test_predict_endpoint(alice):
+    r = client.post("/api/ml/predict", headers=alice,
+                    json={"transactions": [{"raw_narration": "UPI/1/SWIGGYINSTAMART/OKICICI", "txn_type": "DEBIT"}]})
+    assert r.status_code == 200 and r.json()[0]["category"] == "Food & Dining"
+    assert client.get("/api/ml/model", headers=alice).json()["macro_f1"] > 0.5
+
+
+def test_retrain_is_admin_only(alice):
+    assert client.post("/api/ml/retrain-from-feedback", headers=alice).status_code == 403
+
+
+@pytest.mark.skipif(not SERVICE_KEY, reason="needs SUPABASE_SERVICE_ROLE_KEY to create an admin")
+def test_admin_retrain_uses_corrections():
+    admin = _new_user(admin=True)
+    assert client.post("/api/demo/seed", headers=admin).status_code == 201
+    txn = client.get("/api/transactions", headers=admin, params={"search": "qwerty"}).json()["items"][0]
+    client.patch(f"/api/transactions/{txn['id']}/category", headers=admin, json={"category": "Transfers & UPI"})
+
+    r = client.post("/api/ml/retrain-from-feedback", headers=admin)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["feedback_rows"] >= 1 and body["candidate"]["n_feedback"] >= 1
+    assert body["promoted"] == (body["candidate"]["macro_f1"] >= body["previous"]["macro_f1"] - 0.02)
