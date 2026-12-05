@@ -112,11 +112,11 @@ def test_pagination_and_filters(alice):
     page2 = client.get("/api/transactions", headers=alice, params={"limit": 20, "offset": 20}).json()
     assert not {t["id"] for t in page["items"]} & {t["id"] for t in page2["items"]}
 
-    credits = client.get("/api/transactions", headers=alice, params={"txn_type": "CREDIT", "limit": 200}).json()
+    credits = client.get("/api/transactions", headers=alice, params={"txn_type": "CREDIT", "limit": 100}).json()
     assert credits["total"] > 0 and all(t["txn_type"] == "CREDIT" for t in credits["items"])
 
     jan = client.get("/api/transactions", headers=alice,
-                     params={"start_date": "2026-01-01", "end_date": "2026-01-31", "limit": 200}).json()
+                     params={"start_date": "2026-01-01", "end_date": "2026-01-31", "limit": 100}).json()
     assert 0 < jan["total"] < 150 and all(t["txn_date"].startswith("2026-01") for t in jan["items"])
 
     swiggy = client.get("/api/transactions", headers=alice, params={"search": "swiggy"}).json()
@@ -151,7 +151,9 @@ def test_other_user_sees_and_changes_nothing(alice):
 
 
 def test_saved_rows_have_predictions_and_anomaly_reasons(alice):
-    rows = client.get("/api/transactions", headers=alice, params={"limit": 200}).json()["items"]
+    p1 = client.get("/api/transactions", headers=alice, params={"limit": 100, "offset": 0}).json()["items"]
+    p2 = client.get("/api/transactions", headers=alice, params={"limit": 100, "offset": 100}).json()["items"]
+    rows = p1 + p2
     assert all(t["category"] and 0 < t["confidence_score"] <= 1 and t["prediction_source"] in ("rule", "ml") for t in rows)
     assert {t["prediction_source"] for t in rows} == {"rule", "ml"}  # known brands skip the model
     flagged = client.get("/api/transactions", headers=alice, params={"is_anomaly": True}).json()

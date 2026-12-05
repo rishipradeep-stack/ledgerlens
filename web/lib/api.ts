@@ -168,7 +168,7 @@ export const api = {
   // The dashboard needs every row for its totals and charts.
   // shortcut: fetches all pages in the browser (fine for a few thousand rows); add a summary endpoint past that.
   async allTransactions(): Promise<Transaction[]> {
-    const limit = 200; // the API's maximum page size
+    const limit = 100; // the API's maximum page size
     const first = await api.listTransactions({ limit });
     const rest = await Promise.all(
       Array.from({ length: Math.max(0, Math.ceil(first.total / limit) - 1) }, (_, i) => api.listTransactions({ limit, offset: (i + 1) * limit })),

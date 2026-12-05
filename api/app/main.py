@@ -1,22 +1,33 @@
+import logging
 import os
+import re
+import time
+import uuid
 from contextlib import asynccontextmanager
 from datetime import date
 from typing import Literal
 
 from fastapi import Depends, FastAPI, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.datastructures import Headers
 
 from app.auth import CurrentUser, statement_limit
+from app.logging_config import configure_logging, request_id_var
 from app.ml.predictor import get_artifact
 from app.ml.train_categorizer import model_path
 from app.model_store import download_model
-from app.parser import parse_statement
+from app.observability import init_sentry
+from app.parser import UnprocessableStatementError, parse_statement
 from app.routes import ask, ml, transactions
-from app.routes.transactions import MAX_UPLOAD_BYTES, SmsPaste
+from app.routes.transactions import MAX_UPLOAD_BYTES, SmsPaste, safe_filename
 from app.sms_parser import parse_sms
+
+configure_logging()
+init_sentry()
+log = logging.getLogger("ledgerlens.api")
 
 
 @asynccontextmanager
@@ -81,11 +92,27 @@ SECURITY_HEADERS = {
 }
 
 
+SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
 @app.middleware("http")  # registered last, so it is outermost and also covers CORS and 413 responses
 async def security_headers(request, call_next):
-    response = await call_next(request)
-    response.headers.update(SECURITY_HEADERS)
-    return response
+    incoming = (request.headers.get("x-request-id") or "").strip()
+    rid = incoming if SAFE_REQUEST_ID.match(incoming) else uuid.uuid4().hex
+    token = request_id_var.set(rid)
+    start = time.perf_counter()
+    try:
+        response = await call_next(request)
+        duration_ms = round((time.perf_counter() - start) * 1000, 2)
+        response.headers.update(SECURITY_HEADERS)
+        response.headers["X-Request-ID"] = rid
+        log.info(
+            "http_request",
+            extra={"method": request.method, "path": request.url.path, "status": response.status_code, "duration_ms": duration_ms},
+        )
+        return response
+    finally:
+        request_id_var.reset(token)
 
 app.include_router(transactions.router)
 app.include_router(ml.router)
@@ -115,28 +142,31 @@ def health():
 
 
 @app.post("/api/parse-statement", response_model=ParseResult, tags=["statements & transactions"])
-def parse_statement_endpoint(
+async def parse_statement_endpoint(
     file: UploadFile,
     password: str | None = Form(default=None, description="Only for password-protected PDF statements"),
     _user: CurrentUser = Depends(statement_limit),  # parsing costs CPU: signed-in users only, rate-limited
 ):
     """Preview only: parses the file and returns the rows without saving anything."""
-    content = file.file.read(MAX_UPLOAD_BYTES + 1)
+    name = safe_filename(file.filename)
+    content = await run_in_threadpool(file.file.read, MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail=TOO_LARGE)
     try:
-        transactions, warnings = parse_statement(content, file.filename or "", password)
+        transactions_out, warnings = await run_in_threadpool(parse_statement, content, name, password)
+    except UnprocessableStatementError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
-    return {"count": len(transactions), "transactions": transactions, "warnings": warnings}
+    return {"count": len(transactions_out), "transactions": transactions_out, "warnings": warnings}
 
 
 @app.post("/api/statements/parse-sms", response_model=ParseResult, tags=["statements & transactions"])
-def parse_sms_endpoint(body: SmsPaste, _user: CurrentUser = Depends(statement_limit)):
+async def parse_sms_endpoint(body: SmsPaste, _user: CurrentUser = Depends(statement_limit)):
     """Preview only: reads pasted bank SMS alerts (HDFC, SBI, ICICI, Axis...) and returns the rows without saving.
     OTPs, offers and anything else that isn't a debit/credit alert come back as warnings."""
     try:
-        transactions, warnings = parse_sms(body.text)
+        transactions_out, warnings = await run_in_threadpool(parse_sms, body.text)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
-    return {"count": len(transactions), "transactions": transactions, "warnings": warnings}
+    return {"count": len(transactions_out), "transactions": transactions_out, "warnings": warnings}

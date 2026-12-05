@@ -3,6 +3,7 @@ import threading
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.auth import CurrentUser, get_current_user, predict_limit, require_admin
@@ -55,22 +56,23 @@ def _info(artifact: dict) -> dict:
 
 
 @router.post("/predict", response_model=list[Prediction])
-def predict(body: PredictRequest, _user: CurrentUser = Depends(predict_limit)):
+async def predict(body: PredictRequest, _user: CurrentUser = Depends(predict_limit)):
     """Try the categorizer on any narration without saving anything."""
     rows = [t.model_dump() for t in body.transactions]
+    preds = await run_in_threadpool(categorize, rows)
     return [
         {"raw_narration": r["raw_narration"], "category": c, "confidence": p, "source": s}
-        for r, (c, p, s) in zip(rows, categorize(rows), strict=True)
+        for r, (c, p, s) in zip(rows, preds, strict=True)
     ]
 
 
 @router.get("/model", response_model=ModelInfo)
-def model_info(_user: CurrentUser = Depends(get_current_user)):
-    return _info(get_artifact())
+async def model_info(_user: CurrentUser = Depends(get_current_user)):
+    return _info(await run_in_threadpool(get_artifact))
 
 
 @router.post("/retrain-from-feedback", response_model=RetrainResult)
-def retrain_from_feedback(
+async def retrain_from_feedback(
     force: bool = Query(False, description="Promote even if the new model scores lower"),
     user: CurrentUser = Depends(require_admin),
 ):
@@ -82,14 +84,14 @@ def retrain_from_feedback(
         raise HTTPException(409, "A retrain is already running")
     try:
         # shortcut: capped at Supabase's 1000-row default; page through when feedback grows past that.
-        feedback = user_client(user.token).rpc("category_feedback").execute().data
-        previous = get_artifact()
-        candidate = train(feedback)
+        feedback = await run_in_threadpool(lambda: user_client(user.token).rpc("category_feedback").execute().data)
+        previous = await run_in_threadpool(get_artifact)
+        candidate = await run_in_threadpool(train, feedback)
         diff = candidate["macro_f1"] - previous["macro_f1"]
         promoted = force or diff >= 0
         if promoted:
-            save(candidate)  # the predictor notices the new file and reloads it
-            upload_model(model_path(), user.token)  # survives redeploys; Storage RLS checks the admin role again
+            await run_in_threadpool(save, candidate)  # the predictor notices the new file and reloads it
+            await run_in_threadpool(upload_model, model_path(), user.token)  # survives redeploys; Storage RLS checks admin
         log.warning(  # warning so it shows in default server logs
             "retrain: %d feedback rows, macro F1 %.4f -> %.4f (%+.4f), %s",
             len(feedback), previous["macro_f1"], candidate["macro_f1"], diff,

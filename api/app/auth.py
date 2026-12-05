@@ -1,9 +1,10 @@
+import os
 import threading
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from supabase import AuthError
 
@@ -34,6 +35,9 @@ def get_current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer
     claims = (response or {}).get("claims") or {}
     if claims.get("role") != "authenticated" or not claims.get("sub"):  # e.g. the public anon key itself
         raise unauthorized
+    allowed = {e.strip().lower() for e in os.getenv("ALLOWED_EMAILS", "").split(",") if e.strip()}
+    if allowed and (claims.get("email") or "").strip().lower() not in allowed:
+        raise HTTPException(403, "Access restricted to authorized accounts")
     is_admin = (claims.get("app_metadata") or {}).get("role") == "admin"
     return CurrentUser(id=claims["sub"], token=creds.credentials, is_admin=is_admin)
 
@@ -44,22 +48,34 @@ def require_admin(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
     return user
 
 
-def rate_limit(max_calls: int, per_seconds: float):
-    """A dependency allowing each user max_calls per sliding window, so one account can't hog the CPU.
-    shortcut: counts live in this process (one Render instance, reset on deploy); use Redis/Postgres when scaling out."""
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def rate_limit(max_calls: int, per_seconds: float, ip_max_calls: int | None = None):
+    """Sliding-window rate limiter keyed by both user_id and client IP."""
     calls: dict[str, deque[float]] = defaultdict(deque)
     lock = threading.Lock()  # sync dependencies run in a thread pool
+    ip_cap = ip_max_calls if ip_max_calls is not None else max_calls * 5
 
-    def check(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+    def _hit(key: str, cap: int, now: float) -> None:
+        window = calls[key]
+        while window and window[0] <= now - per_seconds:
+            window.popleft()
+        if len(window) >= cap:
+            retry_after = int(window[0] + per_seconds - now) + 1
+            raise HTTPException(429, "Too many requests, please wait a minute", headers={"Retry-After": str(retry_after)})
+        window.append(now)
+
+    def check(user: CurrentUser = Depends(get_current_user), ip: str = Depends(_client_ip)) -> CurrentUser:
         now = time.monotonic()
         with lock:
-            window = calls[user.id]
-            while window and window[0] <= now - per_seconds:
-                window.popleft()
-            if len(window) >= max_calls:
-                retry_after = int(window[0] + per_seconds - now) + 1
-                raise HTTPException(429, "Too many requests, please wait a minute", headers={"Retry-After": str(retry_after)})
-            window.append(now)
+            _hit(f"user:{user.id}", max_calls, now)
+            if isinstance(ip, str) and ip:
+                _hit(f"ip:{ip}", ip_cap, now)
         return user
 
     return check

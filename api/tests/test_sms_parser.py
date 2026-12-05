@@ -47,11 +47,38 @@ def test_identical_alerts_are_both_kept():
 
 @pytest.mark.parametrize("sms, reason", [
     ("Your OTP is 123456", "not a debit or credit alert"),
+    ("Your OTP for debit card transaction of Rs 500.00 on 04/12/26 is 123456. Do not share.", "not a debit or credit alert"),
+    ("Apply for a credit card of Rs 50000 limit on 04/12/26", "not a debit or credit alert"),
     ("Your a/c was debited on 01-12-26", "no amount"),
     ("Rs 500 debited from a/c XX12", "no date"),
 ])
 def test_skip_reasons(sms, reason):
     assert parse_one(sms) == reason
+
+
+def test_sbi_has_credit_and_debit_upi_drc_alerts():
+    text = (
+        "Your A/C XXXXXXXXXX has credit for UPI/DRC/418293841012/ of Rs 500.00 on 04/12/26. Avl Bal Rs 1234.50.-SBI\n"
+        "Your A/C XXXXXXXXXX has debit for UPI/DRC/ABCDEFGHIJK/ of Rs 250.50 on 04/12/26. Avl Bal Rs 1000.-SBI\n"
+        "Your A/C XXXXXXXXXX has debit for UPI/DRC/418293841012/SWIGGY/ of Rs 199.00 on 04/12/26. Avl Bal Rs 801.-SBI\n"
+        "Your Credit Card XX1234 was charged Rs 799.00 at AMAZON on 04/12/26."
+    )
+    txns, warnings = parse_sms(text)
+    assert warnings == []
+    assert [(t["txn_type"], t["amount"], t["txn_date"], t["payment_mode"], t["clean_merchant"], t["balance"]) for t in txns] == [
+        ("CREDIT", 500.0, date(2026, 12, 4), "UPI", "Unknown", 1234.5),
+        ("DEBIT", 250.5, date(2026, 12, 4), "UPI", "Abcdefghijk", 1000.0),
+        ("DEBIT", 199.0, date(2026, 12, 4), "UPI", "Swiggy", 801.0),
+        ("DEBIT", 799.0, date(2026, 12, 4), "CARD", "Amazon", None),
+    ]
+
+
+def test_wrapped_single_sms_without_blank_lines():
+    wrapped = "Your A/C XXXXXXXXXX has credit for UPI/DRC/418293841012/\nof Rs 500.00 on 04/12/26. Avl Bal Rs 1234.50.-SBI"
+    txns, warnings = parse_sms(wrapped)
+    assert warnings == []
+    assert len(txns) == 1
+    assert (txns[0]["txn_type"], txns[0]["amount"], txns[0]["balance"]) == ("CREDIT", 500.0, 1234.5)
 
 
 def test_limits():
