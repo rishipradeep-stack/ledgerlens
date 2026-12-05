@@ -17,3 +17,6 @@ api/app/ml/models/
 # supabase local state
 supabase/.temp/
 supabase/.branches/
+
+# local database backups
+backups/

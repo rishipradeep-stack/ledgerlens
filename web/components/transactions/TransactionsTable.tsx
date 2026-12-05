@@ -2,8 +2,9 @@
 
 import { useEffect, useState } from "react";
 import type { ReadonlyURLSearchParams } from "next/navigation";
-import { ChevronLeft, ChevronRight, Search, TriangleAlert } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Search, TriangleAlert } from "lucide-react";
 import { api, ApiError, type Transaction, type TransactionPage, type TxnType } from "@/lib/api";
+import { buildSafeCsv } from "@/lib/csv";
 import { CATEGORIES, formatDate, inrExact } from "@/lib/format";
 import CategorySelect from "@/components/transactions/CategorySelect";
 
@@ -127,6 +128,23 @@ export default function TransactionsTable({ params, setFilters, version, latest,
             Clear filters
           </button>
         )}
+        <button
+          type="button"
+          disabled={rows.length === 0}
+          onClick={() => {
+            const csv = buildSafeCsv(rows, ["txn_date", "clean_merchant", "raw_narration", "payment_mode", "txn_type", "amount", "effective_category"]);
+            const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = "ledgerlens-transactions.csv";
+            a.click();
+            URL.revokeObjectURL(url);
+          }}
+          className="inline-flex items-center gap-1 rounded border border-border bg-background px-2.5 py-1.5 text-sm disabled:opacity-40"
+        >
+          <Download size={14} aria-hidden /> Export CSV
+        </button>
       </div>
 
       <div className="overflow-x-auto" aria-busy={loading}>

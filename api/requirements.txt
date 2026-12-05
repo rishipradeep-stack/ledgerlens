@@ -14,3 +14,6 @@ sqlparse>=0.5  # first check on LLM-written SQL (the database checks again)
 supabase>=2.34
 # exact pin: a saved model only loads safely in the scikit-learn version that trained it
 scikit-learn==1.9.1
+sentence-transformers>=3.0
+sentry-sdk[fastapi]>=2.0
+gunicorn>=23; sys_platform != "win32"

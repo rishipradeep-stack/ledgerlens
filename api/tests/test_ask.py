@@ -82,14 +82,96 @@ def test_answer_comes_from_the_rows():
     assert _answer("Anything", "none", []) == "Anything: nothing found."
 
 
-def test_ask_without_ollama_is_a_clear_503(monkeypatch):
+def test_ask_works_without_ollama_using_local_engine(monkeypatch):
+    import numpy as np
+
+    from app import ask_engine
+    from app.routes import ask as ask_route
+
     monkeypatch.setenv("OLLAMA_MODEL", "")
-    app.dependency_overrides[get_current_user] = lambda: type("U", (), {"id": "u", "token": "t"})()
+    monkeypatch.setattr(ask_engine, "_ANCHOR_EMBEDDINGS", None)
+
+    def fake_encode(texts):
+        out = []
+        for t in texts:
+            tl = t.lower()
+            if "spent" in tl or "debits" in tl or "swiggy" in tl or "food" in tl:
+                out.append([1.0, 0.0, 0.0, 0.0])
+            elif "income" in tl or "salary" in tl:
+                out.append([0.0, 1.0, 0.0, 0.0])
+            else:
+                out.append([0.0, 0.0, 1.0, 0.0])
+        return np.asarray(out, dtype=np.float32)
+
+    monkeypatch.setattr(ask_engine, "encode_texts", fake_encode)
+
+    sample_rows = [
+        {
+            "id": "1", "txn_date": "2026-10-05", "raw_narration": "UPI/123/SWIGGY",
+            "clean_merchant": "Swiggy", "txn_type": "DEBIT", "amount": 450.0,
+            "effective_category": "Food & Dining", "is_anomaly": False,
+        },
+        {
+            "id": "2", "txn_date": "2026-10-06", "raw_narration": "NEFT-SALARY",
+            "clean_merchant": "Acme", "txn_type": "CREDIT", "amount": 85000.0,
+            "effective_category": "Income", "is_anomaly": False,
+        },
+    ]
+
+    class FakeQuery:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def select(self, *_a):
+            return self
+
+        def eq(self, *_a):
+            return self
+
+        def gte(self, *_a):
+            return self
+
+        def lte(self, *_a):
+            return self
+
+        def order(self, *_a, **_kw):
+            return self
+
+        def limit(self, *_a):
+            return self
+
+        def execute(self):
+            return type("Resp", (), {"data": self._rows})()
+
+    class FakeDB:
+        def table(self, _name):
+            return FakeQuery(sample_rows)
+
+    monkeypatch.setattr(ask_route, "user_client", lambda _tok: FakeDB())
+    app.dependency_overrides[get_current_user] = lambda: type("U", (), {"id": "u1", "token": "t1"})()
     try:
-        r = TestClient(app).post("/api/ask", json={"question": "How much did I spend?"})
+        r = TestClient(app).post("/api/ask", json={"question": "How much did I spend on Swiggy this month?"})
     finally:
         app.dependency_overrides.clear()
-    assert r.status_code == 503 and "OLLAMA_MODEL" in r.json()["detail"]
+
+    assert r.status_code == 200
+    body = r.json()
+    assert body["total_amount"] == 450.0
+    assert body["transaction_count"] == 1
+    assert "₹450.00" in body["answer"]
+    assert body["highlights"] and "Swiggy" in body["highlights"][0]
+
+
+def test_ask_engine_date_windows():
+    from datetime import date
+
+    from app.ask_engine import parse_date_window
+
+    anchor = date(2026, 10, 15)
+    assert parse_date_window("spent this month", anchor) == (date(2026, 10, 1), date(2026, 10, 15), "Oct 2026")
+    assert parse_date_window("spent last month", anchor) == (date(2026, 9, 1), date(2026, 9, 30), "Sep 2026")
+    assert parse_date_window("last 7 days", anchor) == (date(2026, 10, 9), date(2026, 10, 15), "last 7 days")
+    assert parse_date_window("in aug 2026", anchor) == (date(2026, 8, 1), date(2026, 8, 31), "Aug 2026")
 
 
 def test_ask_requires_sign_in():

@@ -17,22 +17,36 @@ from app.parser import DATE_FORMATS, clean_merchant, payment_mode
 
 MAX_MESSAGES = 200
 AMOUNT = r"(?:rs\.?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)"
+NON_ALERT = re.compile(r"\b(otp|one[\s-]?time\s+password|verification\s+code|do\s+not\s+share)\b", re.IGNORECASE)
 DIRECTION = re.compile(
-    r"\b(debited|spent|sent|paid|withdrawn|deducted|purchase|credited|received|deposited|refunded)\b", re.IGNORECASE)
-CREDIT_WORDS = {"credited", "received", "deposited", "refunded"}
+    r"(?:"
+    r"\b(debited|spent|sent|paid|withdrawn|deducted|purchase|charged|credited|received|deposited|refunded)\b"
+    r"|\b(?:has|had|with|a|is|was)\s+(debit|credit)\b(?!\s*(?:card|limit|lmt|score|line)\b)"
+    r"|\b(debit|credit)\s+(?:of|for|by|alert|in|to|from)\b"
+    r"|\b(dr|cr)\b(?=\s+(?:from|to|in|by|with|of|for)\b)"
+    r")",
+    re.IGNORECASE,
+)
+CREDIT_WORDS = {"credited", "received", "deposited", "refunded", "credit", "cr"}
 BALANCE = re.compile(r"(?:avl|avbl|available)\.?\s*bal(?:ance)?\.?\s*(?:is\s*)?[:\-]?\s*" + AMOUNT, re.IGNORECASE)
 NUMERIC_DATE = re.compile(r"\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\b")
 NAMED_DATE = re.compile(r"\b(\d{1,2})[- ]?([a-z]{3})[- ,]?(\d{2,4})\b", re.IGNORECASE)
-REF = re.compile(r"(?:ref(?:erence)?\.?\s*(?:no|number)?|refno|rrn|upi)[\s:.#-]*([a-z]{0,6}\d{6,})|upi/p2[ma]/(\d{6,})", re.IGNORECASE)
+REF = re.compile(
+    r"(?:ref(?:erence)?\.?\s*(?:no|number)?|refno|rrn|upi)[\s:.#-]*([a-z]{0,6}\d{6,})"
+    r"|upi/(?:p2[ma]|drc|dr|cr)/([a-z0-9]{4,})",
+    re.IGNORECASE,
+)
 VPA = re.compile(r"\b([a-z0-9][a-z0-9._\-]*)@([a-z][a-z0-9]*)\b", re.IGNORECASE)
 STOP = r"(?=\s+(?:on|ref|refno|upi|via|not|avl|avbl|bal|info|txn|dt|date|-)\b|\s*[.,;(]|\s*$)"
+SLASH_STOP = r"(?=/|\s+(?:on|of|for|ref|refno|upi|via|not|avl|avbl|bal|info|txn|dt|date|-)\b|\s*[.,;(]|\s*$)"
 # Where the counterparty sits, most specific first. Each captures the name.
 PAYEE_PATTERNS = [
-    re.compile(r"upi/p2[ma]/\d+/([^/]+?)" + STOP, re.IGNORECASE),  # Axis: UPI/P2M/418293841/SWIGGY
+    re.compile(r"upi/(?:p2[ma]|drc|dr|cr)/[a-z0-9]+/([^/\s][^/]*?)" + SLASH_STOP, re.IGNORECASE),
     re.compile(r";\s*([a-z0-9&.' ]+?)\s+credited", re.IGNORECASE),  # ICICI: debited for Rs 450.00 on 04-Dec-26; SWIGGY credited
     re.compile(r"\bat\s+([a-z0-9&.'* ]+?)" + STOP, re.IGNORECASE),  # card: Spent Rs.1299 at AMAZON on ...
     re.compile(r"\bist\s+([a-z0-9&.'* ]+?)(?=\s+avl|\s*$)", re.IGNORECASE),  # Axis card: 18:22:10 IST AMAZON Avl Limit
     re.compile(r"\b(?:trf\s+)?to\s+(?!a/?c\b|acc|acct|your\b|you\b)([a-z0-9&.' ]+?)" + STOP, re.IGNORECASE),
+    re.compile(r"\btowards\s+(?!a/?c\b|acc|acct|your\b)([a-z0-9&.' ]+?)" + STOP, re.IGNORECASE),
     re.compile(r"\bfrom\s+(?!a/?c\b|acc|acct|your\b)([a-z0-9&.' ]+?)" + STOP, re.IGNORECASE),
 ]
 
@@ -60,15 +74,24 @@ def parse_sms(text: str) -> tuple[list[dict], list[str]]:
         key = (txn["txn_date"], txn["raw_narration"], txn["txn_type"], txn["amount"], txn["balance"])
         seen[key] += 1
         transactions.append({**txn, "occurrence_index": seen[key]})
+    # Fallback: a single wrapped SMS pasted without blank lines won't match line-by-line.
+    if not transactions and len(messages) > 1 and not re.search(r"\n\s*\n", text.strip()):
+        joined = " ".join(messages)
+        txn = parse_one(joined)
+        if not isinstance(txn, str):
+            return [{**txn, "occurrence_index": 1}], []
     return transactions, warnings
 
 
 def parse_one(sms: str) -> dict | str:
     """One alert -> a transaction dict, or a short reason why it isn't one."""
+    if NON_ALERT.search(sms):
+        return "not a debit or credit alert"
     direction = DIRECTION.search(sms)
     if not direction:
         return "not a debit or credit alert"
-    txn_type = "CREDIT" if direction.group(1).lower() in CREDIT_WORDS else "DEBIT"
+    dir_word = next(g for g in direction.groups() if g).lower()
+    txn_type = "CREDIT" if dir_word in CREDIT_WORDS else "DEBIT"
     amount = _amount(sms)
     if not amount:
         return "no amount"
@@ -96,10 +119,14 @@ def _number(text: str) -> float:
 
 def _amount(sms: str) -> float | None:
     for m in re.finditer(AMOUNT, sms, re.IGNORECASE):
-        before = sms[max(0, m.start() - 15):m.start()].lower()
+        before = sms[max(0, m.start() - 25):m.start()].lower()
         if not re.search(r"bal|limit|lmt", before) and _number(m.group(1)) > 0:
             return _number(m.group(1))
-    m = re.search(r"\b(?:debited|credited)\s+(?:by|for|with)\s+([\d,]+(?:\.\d{1,2})?)", sms, re.IGNORECASE)  # SBI: debited by 450.0
+    m = re.search(
+        r"\b(?:debited|credited|debit|credit)\s+(?:by|for|with|of)\s+(?:rs\.?|inr|₹)?\s*([\d,]+(?:\.\d{1,2})?)",
+        sms,
+        re.IGNORECASE,
+    )  # SBI: debited by 450.0
     return _number(m.group(1)) if m and _number(m.group(1)) > 0 else None
 
 

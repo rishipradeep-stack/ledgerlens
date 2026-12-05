@@ -44,9 +44,10 @@ export default function EmptyState({ onImported, onAlreadyLoaded, onError }: Pro
           Load demo statement (150 Indian bank rows)
         </button>
         <p className="text-xs text-muted">Synthetic data only. Nothing real is used.</p>
-        <p className="flex flex-wrap items-center gap-2 text-sm text-muted">
-          No statement handy? <SmsImport onImported={(s) => onImported(s, s.filename)} onError={onError} />
-        </p>
+        <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
+          <span>No statement handy?</span>
+          <SmsImport onImported={(s) => onImported(s, s.filename)} onError={onError} />
+        </div>
       </div>
       <UploadZone onImported={(s) => onImported(s, s.filename)} onError={onError} />
     </section>

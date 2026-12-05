@@ -7,18 +7,16 @@ here from the returned rows, so numbers on screen come from the database, never 
 """
 
 import re
-from datetime import date
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from postgrest.exceptions import APIError
 from pydantic import BaseModel, Field
 
+from app.ask_engine import ask_your_money
 from app.auth import CurrentUser, ask_limit
 from app.database import user_client
-from app.ml import llm
-from app.ml.training_data import CATEGORIES
-from app.sql_guard import UnsafeQuery, check
 
 router = APIRouter(prefix="/api", tags=["ask your money"])
 
@@ -71,6 +69,9 @@ class Answer(BaseModel):
     chart_type: Literal["metric", "bar_chart", "pie_chart", "table"]
     unit: Literal["inr", "count", "none"]
     rows: list[dict[str, Any]]  # at most 100
+    total_amount: float = 0.0
+    transaction_count: int = 0
+    highlights: list[str] = Field(default_factory=list)
 
 
 def inr(amount: float) -> str:
@@ -99,39 +100,10 @@ def _blocked(reason: str, sql: str) -> HTTPException:
 
 
 @router.post("/ask", response_model=Answer)
-def ask(body: Question, user: CurrentUser = Depends(ask_limit)):
-    """Answers a question about your own transactions with one read-only SQL query. Needs a local Ollama
-    model (OLLAMA_MODEL). 422 when the generated query is blocked or fails; the detail includes the SQL."""
-    if not llm.model():
-        raise HTTPException(503, "Ask Your Money needs a local LLM: install Ollama, pull a model and set OLLAMA_MODEL in api/.env")
+async def ask(body: Question, user: CurrentUser = Depends(ask_limit)):
+    """Answers a question about your own transactions locally using sentence-transformers (no API keys or Ollama required)."""
     db = user_client(user.token)
-    newest = db.table("transactions").select("txn_date").eq("user_id", user.id).order("txn_date", desc=True).limit(1).execute().data
-    # "This month" means the month of your newest statement, so an old statement still answers sensibly.
-    today = newest[0]["txn_date"] if newest else date.today().isoformat()
-
     try:
-        reply = llm.chat_json(PROMPT.format(categories=", ".join(CATEGORIES), today=today), body.question, REPLY_SCHEMA, "query")
-        generated = str(reply["sql"])
-    except llm.LLM_ERRORS as e:
-        raise HTTPException(503, f"The local LLM ({llm.model()}) didn't answer: is Ollama running?") from e
-    chart_type = reply.get("chart_type") if reply.get("chart_type") in CHART_TYPES else "table"
-    unit = reply.get("unit") if reply.get("unit") in UNITS else "none"
-    title = str(reply.get("title") or body.question)[:120]
-
-    try:
-        sql = check(generated)
-    except UnsafeQuery as e:
-        raise _blocked(str(e), generated) from e
-    try:
-        rows = db.rpc("execute_readonly_user_query", {"query_text": sql}).execute().data
+        return await run_in_threadpool(ask_your_money, db, user.id, body.question)
     except APIError as e:
-        if e.code == "42501":  # the database's own guardrails (their message starts with "Blocked:")
-            raise HTTPException(422, {"message": e.message, "sql": sql}) from e
-        if e.code == "57014":
-            raise HTTPException(422, {"message": "The query took longer than 3 seconds and was stopped", "sql": sql}) from e
-        raise HTTPException(422, {"message": f"The generated query didn't run: {e.message}", "sql": sql}) from e
-
-    return {
-        "question": body.question, "answer": _answer(title, unit, rows), "title": title, "sql": sql,
-        "chart_type": chart_type, "unit": unit, "rows": rows,
-    }
+        raise HTTPException(422, {"message": f"Could not query transactions: {e.message}", "sql": ""}) from e
