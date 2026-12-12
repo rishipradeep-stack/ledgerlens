@@ -70,6 +70,9 @@ def rate_limit(max_calls: int, per_seconds: float, ip_max_calls: int | None = No
             retry_after = int(window[0] + per_seconds - now) + 1
             raise HTTPException(429, "Too many requests, please wait a minute", headers={"Retry-After": str(retry_after)})
         window.append(now)
+        if len(calls) > 10_000:  # rotating users or addresses must not grow memory for ever
+            for stale in [k for k, w in calls.items() if not w or w[-1] <= now - per_seconds]:
+                del calls[stale]
 
     def check(user: CurrentUser = Depends(get_current_user), ip: str = Depends(_client_ip)) -> CurrentUser:
         now = time.monotonic()

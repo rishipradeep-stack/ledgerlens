@@ -28,9 +28,11 @@ begin
       (new.txn_date - date '2000-01-01')::text || '|' || new.raw_narration || '|' || new.amount::text || '|'
       || new.txn_type || '|' || coalesce(new.balance::text, '#' || new.occurrence_index::text));
     new.raw_narration_enc := public.encrypt_pii(new.raw_narration);
-    if new.raw_narration_enc is not null then
-      new.raw_narration := '[ENCRYPTED]';
+    -- a missing key must stop the write, never store the narration in the clear
+    if new.raw_narration_enc is null and new.raw_narration is not null then
+      raise exception 'encryption key missing: nothing was saved' using errcode = '55000';
     end if;
+    new.raw_narration := '[ENCRYPTED]';
   end if;
   return new;
 end;

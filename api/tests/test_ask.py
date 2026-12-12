@@ -62,6 +62,7 @@ def test_periods(question, start, end):
     "spend and income",
     "tell me a joke",
     "which category did I spend on",
+    "top 0 merchants",
     "drop table transactions",
 ])
 def test_refuses_instead_of_guessing(question):
@@ -84,6 +85,15 @@ def test_spelling_and_everyday_words(question, total):
 def test_near_misses_that_change_meaning_are_not_corrected(question):
     with pytest.raises(NotUnderstood):
         parse(question, MERCHANTS, REF)
+
+
+def test_cab_is_a_whole_word():
+    rows = [row("2026-03-01", "Olacabs", 80), row("2026-03-02", "Olay", 500, "Shopping")]
+    assert answer(parse("spend on cab", ["Olacabs", "Olay"], REF), rows)["rows"] == [{"total": 80.0}]
+
+
+def test_spend_on_salary_is_not_income():
+    assert ask("how much did I spend on salary")["rows"] == []
 
 
 def test_indian_grouping():

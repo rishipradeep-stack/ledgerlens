@@ -37,7 +37,7 @@ FILLER = {
     "list", "me", "money", "much", "my", "of", "on", "or", "please", "show", "so", "far", "the", "to", "total",
     "transaction", "transactions", "was", "were", "what", "category", "time",
 }
-# everyday words -> the merchants they mean, matched at the start of a word in the user's merchant names
+# everyday words -> the merchants they mean, matched as whole words in the user's merchant names
 GROUPS = {
     phrase: brands
     for phrases, brands in [
@@ -127,13 +127,15 @@ def parse(question: str, merchants: list[str], ref: date) -> dict:
     for phrase in sorted(GROUPS, key=len, reverse=True):
         hit, text = _take(text, phrase)
         if hit:
-            found = [m for m in sorted(set(merchants)) if any(re.search(rf"\b{b}", m.lower()) for b in GROUPS[phrase])]
+            found = [m for m in sorted(set(merchants)) if any(re.search(rf"\b{b}(?:cabs)?\b", m.lower()) for b in GROUPS[phrase])]
             if not found:
                 raise NotUnderstood(f"I don't see any {phrase} merchants in your transactions.")
             named += [m for m in found if m not in named]
     ops, limit, categories = set(), None, set()
     if m := re.search(r"\btop (\d{1,2})\b", text):
         limit, text = int(m[1]), text.replace(m[0], "top")
+        if not limit:
+            raise NotUnderstood("Top 0 would be an empty list. Try \"Top 5 merchants\".")
     for phrase in sorted(KEYWORDS, key=len, reverse=True):
         hit, text = _take(text, phrase)
         if hit:
@@ -154,7 +156,7 @@ def parse(question: str, merchants: list[str], ref: date) -> dict:
         raise NotUnderstood(f"Ask one thing at a time. {EXAMPLES}")
     if "top" in ops and "by_merchant" not in ops and "largest" not in ops:
         raise NotUnderstood(f"Top what? {EXAMPLES}")
-    income = "CREDIT" in ops or categories == {"Salary & Income"}
+    income = "DEBIT" not in ops and ("CREDIT" in ops or categories == {"Salary & Income"})
     return {
         "start": start, "end": end, "period": period, "merchants": named, "categories": categories,
         "ops": ops, "limit": limit, "assumed": assumed, "txn_type": "CREDIT" if income else "DEBIT",
