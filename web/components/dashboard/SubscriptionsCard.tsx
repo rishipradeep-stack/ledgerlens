@@ -6,7 +6,7 @@ export default function SubscriptionsCard({ summary }: { summary: SubscriptionSu
   const subs = summary?.subscriptions ?? [];
 
   return (
-    <section className="rounded-lg border border-border bg-card p-4" aria-labelledby="subs-title">
+    <section className="border-t border-border pt-4" aria-labelledby="subs-title">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="subs-title" className="font-medium">
           Recurring subscriptions <span className="text-muted">({subs.length})</span>

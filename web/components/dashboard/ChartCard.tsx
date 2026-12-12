@@ -7,7 +7,7 @@ type Props = { title: string; hint?: string; legend?: React.ReactNode; children:
 
 export default function ChartCard({ title, hint, legend, children }: Props) {
   return (
-    <section className="rounded-lg border border-border bg-card p-4" aria-label={title}>
+    <section className="border-t border-border pt-4" aria-label={title}>
       <h2 className="font-medium">{title}</h2>
       {hint && <p className="text-xs text-muted">{hint}</p>}
       <div className="mt-3 h-64">
@@ -31,7 +31,7 @@ export function ChartTooltip({ active, label, payload }: TooltipProps) {
   if (!active || !payload?.length) return null;
   const rows = payload.filter((p) => p.value).reverse(); // top of the stack first
   return (
-    <div className="rounded border border-border bg-background px-3 py-2 text-xs shadow-sm">
+    <div className="rounded-sm border border-border bg-background px-3 py-2 text-xs shadow-sm">
       <p className="mb-1 font-medium">{label}</p>
       {rows.map((p) => (
         <p key={p.name} className="flex items-center gap-2">

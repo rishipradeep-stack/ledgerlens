@@ -263,7 +263,7 @@ curl.exe -si -X OPTIONS "$API/health" -H "Origin: $WEB" -H "Access-Control-Reque
 curl.exe -si -X OPTIONS "$API/health" -H "Origin: https://evil.example" -H "Access-Control-Request-Method: GET" | Select-String "^HTTP|access-control-allow-origin"
 ```
 
-**3. Login.** Open `$WEB`, sign in as smoke user A, and click **Load demo statement** on the empty dashboard. Then get tokens for the API checks. A credential dialog opens each time, so passwords stay out of shell history.
+**3. Login.** Open `$WEB`, sign in as smoke user A, and upload `api/app/demo/demo_statement.csv` on the empty dashboard. Then get tokens for the API checks. A credential dialog opens each time, so passwords stay out of shell history.
 ```powershell
 function Get-SbSession($msg) { $c = Get-Credential -Message $msg; Invoke-RestMethod -Method Post "$SB/auth/v1/token?grant_type=password" -Headers @{ apikey = $KEY } -ContentType "application/json" -Body (@{ email = $c.UserName; password = $c.GetNetworkCredential().Password } | ConvertTo-Json) }
 ```
@@ -276,17 +276,12 @@ $A = Get-SbSession "Smoke user A"; $B = Get-SbSession "Smoke user B"; $HA = @{ A
 curl.exe -s -o NUL -w "%{http_code}`n" "$API/api/transactions"
 ```
 
-**5. Seed.** If you already clicked the button in step 3, this returns `409 Demo data is already loaded in your account`, which also passes.
-```powershell
-Invoke-RestMethod -Method Post "$API/api/demo/seed" -Headers $HA
-```
-
-**6. Read as A.** Expect `total` > 0 and categorized rows.
+**5. Read as A.** Expect `total` > 0 and categorized rows.
 ```powershell
 $p = Invoke-RestMethod "$API/api/transactions" -Headers $HA; $p.total; $p.items | Select-Object -First 5 txn_date, clean_merchant, amount, category
 ```
 
-**7. RLS isolation.** All three must print `0`.
+**6. RLS isolation.** All three must print `0`.
 ```powershell
 (Invoke-RestMethod "$API/api/transactions" -Headers $HB).total
 ```
@@ -298,12 +293,12 @@ $p = Invoke-RestMethod "$API/api/transactions" -Headers $HA; $p.total; $p.items 
 ```
 The first is B through the API. The second is B asking PostgREST directly for A's rows. The third is anonymous; a `401` error also passes.
 
-**8. Admin gate.** Expect `403`.
+**7. Admin gate.** Expect `403`.
 ```powershell
 curl.exe -s -o NUL -w "%{http_code}`n" -X POST "$API/api/ml/retrain-from-feedback" -H "Authorization: Bearer $($B.access_token)"
 ```
 
-**9. Retrain as yourself and check persistence (§3B).** Do this after the admin SQL and a fresh login.
+**8. Retrain as yourself and check persistence (§3B).** Do this after the admin SQL and a fresh login.
 ```powershell
 $Me = Get-SbSession "Admin (you)"; Invoke-RestMethod -Method Post "$API/api/ml/retrain-from-feedback?force=true" -Headers @{ Authorization = "Bearer $($Me.access_token)" }
 ```
@@ -311,7 +306,7 @@ $Me = Get-SbSession "Admin (you)"; Invoke-RestMethod -Method Post "$API/api/ml/r
 - **Storage → models** holds `categorizer.joblib`.
 - Render **Manual Deploy → Deploy latest commit** → **Logs** shows `model store: loaded the retrained model from Supabase Storage`.
 
-**10. Keep-alive.** After 30 idle minutes, cron-job.org's history shows `200`s and step 1 answers instantly.
+**9. Keep-alive.** After 30 idle minutes, cron-job.org's history shows `200`s and step 1 answers instantly.
 
 ---
 
@@ -323,6 +318,6 @@ $Me = Get-SbSession "Admin (you)"; Invoke-RestMethod -Method Post "$API/api/ml/r
    git grep -nE "sb_secret_|service_role" -- api web
    ```
    Expect no output. (`SUPABASE_SERVICE_ROLE_KEY` in `.github/workflows/ci.yml` is CI-only: the integration tests use the local stack's key to create test users. It never reaches Render.)
-3. Run §5 steps 1, 2, 6 and 7 against production (`$WEB = "https://<app>.vercel.app"`).
+3. Run §5 steps 1, 2, 5 and 6 against production (`$WEB = "https://<app>.vercel.app"`).
 
 Sources: [Supabase CLI v3 changelog](https://supabase.com/changelog/supabase-cli-v3), [Render: Python version](https://render.com/docs/python-version), [Supabase Storage access control](https://supabase.com/docs/guides/storage/security/access-control).

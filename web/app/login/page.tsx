@@ -4,7 +4,8 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 
-const ALLOWED_EMAIL = (process.env.NEXT_PUBLIC_ALLOWED_EMAIL ?? "").trim().toLowerCase();
+// UI only. Who may actually use the app is enforced by ALLOWED_EMAILS in the API; no address belongs in public JS.
+const SIGNUPS_CLOSED = process.env.NEXT_PUBLIC_SIGNUPS_CLOSED === "true";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -14,12 +15,6 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false);
 
   async function submit(mode: "signin" | "signup") {
-    if (ALLOWED_EMAIL && mode === "signup") {
-      return setError("Account creation is currently restricted.");
-    }
-    if (ALLOWED_EMAIL && email.trim().toLowerCase() !== ALLOWED_EMAIL) {
-      return setError("Access is currently restricted to authorized accounts.");
-    }
     setBusy(true);
     setError(null);
     const { error } =
@@ -49,7 +44,7 @@ export default function LoginPage() {
             autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="rounded border border-border bg-background px-3 py-2"
+            className="rounded-sm border border-border bg-background px-3 py-2"
           />
         </label>
         <label className="flex flex-col gap-1 text-sm">
@@ -61,7 +56,7 @@ export default function LoginPage() {
             autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="rounded border border-border bg-background px-3 py-2"
+            className="rounded-sm border border-border bg-background px-3 py-2"
           />
         </label>
         {error && (
@@ -69,17 +64,17 @@ export default function LoginPage() {
             {error}
           </p>
         )}
-        <button disabled={busy} className="rounded bg-foreground px-3 py-2 text-background disabled:opacity-50">
+        <button disabled={busy} className="rounded-sm bg-foreground px-3 py-2 text-background disabled:opacity-50">
           Sign in
         </button>
-        {ALLOWED_EMAIL ? (
+        {SIGNUPS_CLOSED ? (
           <p className="text-center text-xs text-muted">New sign-ups are closed. Access is currently restricted.</p>
         ) : (
           <button
             type="button"
             disabled={busy}
             onClick={() => submit("signup")}
-            className="rounded border border-border bg-background px-3 py-2 disabled:opacity-50"
+            className="rounded-sm border border-border bg-background px-3 py-2 disabled:opacity-50"
           >
             Create account
           </button>

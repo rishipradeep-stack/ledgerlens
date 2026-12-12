@@ -8,7 +8,7 @@ export default function AnomaliesPanel({ transactions, onShowAll }: { transactio
     .sort((a, b) => b.txn_date.localeCompare(a.txn_date));
 
   return (
-    <section className="rounded-lg border border-border bg-card p-4" aria-labelledby="anomalies-title">
+    <section className="border-t border-border pt-4" aria-labelledby="anomalies-title">
       <div className="flex items-baseline justify-between gap-2">
         <h2 id="anomalies-title" className="font-medium">
           Flagged transactions <span className="text-muted">({flagged.length})</span>

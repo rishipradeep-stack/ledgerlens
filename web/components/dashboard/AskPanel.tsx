@@ -1,20 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Bar,
   BarChart,
   CartesianGrid,
   Cell,
-  Pie,
-  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
 import { Send, Sparkles } from "lucide-react";
-import { api, ApiError, type AskResult } from "@/lib/api";
+import { api, ApiError, type AskResult, type Transaction } from "@/lib/api";
 import { CATEGORIES, categoryColor, inrCompact, inrExact } from "@/lib/format";
 
 const STARTERS = [
@@ -23,8 +21,20 @@ const STARTERS = [
   "Show all flagged anomalies",
 ];
 
+// Each choice builds a sentence the API is known to understand, so picking can't be misread.
+const KINDS = [
+  { label: "Total spent", ask: "spend" },
+  { label: "Total income", ask: "income" },
+  { label: "Number of transactions", ask: "how many transactions" },
+  { label: "Largest payments", ask: "largest spend" },
+  { label: "Spending by category", ask: "spending by category" },
+  { label: "Top merchants", ask: "top 5 merchants" },
+  { label: "Flagged transactions", ask: "flagged transactions" },
+];
+
 type Row = AskResult["rows"][number];
-type Failure = { message: string; sql?: string };
+
+const SELECT = "max-w-48 rounded-sm border border-border bg-background px-2 py-1.5";
 
 // Categories keep their dashboard colour; any other label gets the next series colour.
 const colorFor = (label: string, i: number) =>
@@ -33,14 +43,28 @@ const colorFor = (label: string, i: number) =>
     : `var(--series-${(i % 7) + 1})`;
 
 export default function AskPanel({
+  transactions,
   onAuthError,
 }: {
+  transactions: Transaction[];
   onAuthError: (e: unknown) => void;
 }) {
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<AskResult | null>(null);
-  const [failure, setFailure] = useState<Failure | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [instead, setInstead] = useState<string[]>([]); // offered when a question isn't understood
+  const [typeahead, setTypeahead] = useState<string[]>([]);
+
+  useEffect(() => {
+    api.askSuggestions().then(setTypeahead, () => {}); // the box works without them
+  }, [transactions]);
+
+  const [kind, setKind] = useState(KINDS[0].ask);
+  const [where, setWhere] = useState("");
+  const [when, setWhen] = useState("");
+  const merchants = [...new Set(transactions.map((t) => t.clean_merchant))].sort();
+  const months = [...new Set(transactions.map((t) => t.txn_date.slice(0, 7)))].sort().reverse();
 
   async function ask(q: string) {
     const text = q.trim();
@@ -48,19 +72,13 @@ export default function AskPanel({
     setQuestion(text);
     setBusy(true);
     setFailure(null);
+    setInstead([]);
     try {
       setResult(await api.ask(text));
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) return onAuthError(e);
-      const detail =
-        e instanceof ApiError
-          ? (e.detail as { sql?: string } | undefined)
-          : undefined;
-      setResult(null);
-      setFailure({
-        message: e instanceof Error ? e.message : String(e),
-        sql: detail?.sql,
-      });
+      setFailure(e instanceof Error ? e.message : String(e));
+      setInstead((e instanceof ApiError && (e.detail as { suggestions?: string[] } | null)?.suggestions) || []);
     } finally {
       setBusy(false);
     }
@@ -68,16 +86,13 @@ export default function AskPanel({
 
   return (
     <section
-      className="rounded-lg border border-border bg-card p-4"
+      className="border-t border-border pt-4"
       aria-labelledby="ask-title"
     >
       <h2 id="ask-title" className="flex items-center gap-2 font-medium">
         <Sparkles size={16} aria-hidden /> Ask your money
       </h2>
-      <p className="text-xs text-muted">
-        A local LLM writes one read-only query; it runs as you, so it only ever
-        sees your own transactions.
-      </p>
+      <p className="text-sm text-muted">Answers come only from your own transactions.</p>
 
       <form
         className="mt-3 flex gap-2"
@@ -94,13 +109,20 @@ export default function AskPanel({
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
           maxLength={300}
+          list="ask-suggestions"
+          autoComplete="off"
           placeholder="e.g. How much did I spend on Swiggy and Zomato in February?"
-          className="min-w-0 flex-1 rounded border border-border bg-background px-3 py-1.5"
+          className="min-w-0 flex-1 rounded-sm border border-border bg-background px-3 py-1.5"
         />
+        <datalist id="ask-suggestions">
+          {typeahead.map((s) => (
+            <option key={s} value={s} />
+          ))}
+        </datalist>
         <button
           type="submit"
           disabled={busy || question.trim().length < 3}
-          className="inline-flex items-center gap-1.5 rounded bg-foreground px-3 py-1.5 text-sm text-background disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-sm bg-foreground px-3 py-1.5 text-sm text-background disabled:opacity-50"
         >
           <Send size={14} aria-hidden /> {busy ? "Thinking…" : "Ask"}
         </button>
@@ -111,22 +133,64 @@ export default function AskPanel({
             key={s}
             onClick={() => ask(s)}
             disabled={busy}
-            className="rounded-full border border-border px-3 py-1 text-xs text-muted hover:text-foreground disabled:opacity-50"
+            className="border border-border px-3 py-1 text-xs text-muted hover:text-foreground disabled:opacity-50"
           >
             {s}
           </button>
         ))}
       </div>
 
+      <form
+        className="mt-3 flex flex-wrap items-center gap-2 text-sm"
+        onSubmit={(e) => {
+          e.preventDefault();
+          ask([kind, where, when].filter(Boolean).join(" "));
+        }}
+      >
+        <span className="text-muted">Or pick:</span>
+        <select aria-label="What to show" value={kind} onChange={(e) => setKind(e.target.value)} className={SELECT}>
+          {KINDS.map((k) => (
+            <option key={k.ask} value={k.ask}>{k.label}</option>
+          ))}
+        </select>
+        <select aria-label="Category or merchant" value={where} onChange={(e) => setWhere(e.target.value)} className={SELECT}>
+          <option value="">Everything</option>
+          <optgroup label="Categories">
+            {CATEGORIES.filter((c) => c !== "Salary & Income").map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </optgroup>
+          <optgroup label="Your merchants">
+            {merchants.map((m) => (
+              <option key={m} value={m}>{m}</option>
+            ))}
+          </optgroup>
+        </select>
+        <select aria-label="Period" value={when} onChange={(e) => setWhen(e.target.value)} className={SELECT}>
+          <option value="">All time</option>
+          {months.map((m) => {
+            const label = new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+            return <option key={m} value={`in ${label}`}>{label}</option>;
+          })}
+        </select>
+        <button type="submit" disabled={busy} className="rounded-sm border border-border px-3 py-1.5 disabled:opacity-50">
+          Show
+        </button>
+      </form>
+
       <div aria-live="polite" aria-busy={busy}>
         {failure && (
           <div role="alert" className="mt-4 text-sm">
-            <p className="text-critical">{failure.message}</p>
-            {failure.sql && (
-              <SqlToggle
-                sql={failure.sql}
-                label="Show the query that was refused"
-              />
+            <p className="text-critical">{failure}</p>
+            {instead.length > 0 && (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <span className="text-muted">Try one of these:</span>
+                {instead.map((s) => (
+                  <button key={s} onClick={() => ask(s)} disabled={busy} className="border border-border px-3 py-1 text-xs hover:text-foreground">
+                    {s}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
         )}
@@ -134,22 +198,11 @@ export default function AskPanel({
           <div className="mt-4 space-y-3">
             <p className="text-lg">{result.answer}</p>
             <ResultView result={result} />
-            <SqlToggle sql={result.sql} label="Show Generated SQL" />
+            <p className="text-sm text-muted">{result.basis}</p>
           </div>
         )}
       </div>
     </section>
-  );
-}
-
-function SqlToggle({ sql, label }: { sql: string; label: string }) {
-  return (
-    <details className="mt-2 text-sm">
-      <summary className="cursor-pointer text-muted">{label}</summary>
-      <pre className="mt-2 overflow-x-auto rounded border border-border bg-background p-3 font-mono text-xs whitespace-pre-wrap">
-        {sql}
-      </pre>
-    </details>
   );
 }
 
@@ -168,7 +221,7 @@ function ResultView({ result }: { result: AskResult }) {
   if (result.chart_type === "metric" && rows.length === 1 && valueKey)
     return null; // the answer line already says it
   if (
-    (result.chart_type === "bar_chart" || result.chart_type === "pie_chart") &&
+    result.chart_type === "bar_chart" &&
     valueKey &&
     labelKey &&
     rows.length > 1
@@ -196,7 +249,6 @@ function ResultView({ result }: { result: AskResult }) {
           aria-label={`${result.title}: ${data.map((d) => `${d.label} ${format(d.value)}`).join(", ")}`}
         >
           <ResponsiveContainer width="100%" height="100%">
-            {result.chart_type === "bar_chart" ? (
               <BarChart
                 data={data}
                 layout="vertical"
@@ -231,46 +283,8 @@ function ResultView({ result }: { result: AskResult }) {
                   ))}
                 </Bar>
               </BarChart>
-            ) : (
-              <PieChart>
-                {tooltip}
-                <Pie
-                  data={data}
-                  dataKey="value"
-                  nameKey="label"
-                  innerRadius="55%"
-                  outerRadius="85%"
-                  stroke="var(--card)"
-                  strokeWidth={2}
-                  isAnimationActive={false}
-                >
-                  {data.map((d, i) => (
-                    <Cell key={i} fill={d.fill} />
-                  ))}
-                </Pie>
-              </PieChart>
-            )}
           </ResponsiveContainer>
         </div>
-        {result.chart_type === "pie_chart" && (
-          <ul
-            className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm"
-            aria-hidden
-          >
-            {data.map((d, i) => (
-              <li key={i} className="inline-flex items-center gap-1.5">
-                <span
-                  className="size-2.5 rounded-sm"
-                  style={{ background: d.fill }}
-                />
-                {d.label}{" "}
-                <span className="text-muted tabular-nums">
-                  {format(d.value)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
       </div>
     );
   }
@@ -286,7 +300,7 @@ function ResultTable({
 }) {
   const keys = Object.keys(rows[0]);
   return (
-    <div className="max-h-96 overflow-auto rounded border border-border">
+    <div className="max-h-96 overflow-auto rounded-sm border border-border">
       <table className="w-full text-sm">
         <thead className="sticky top-0 bg-card text-left text-muted">
           <tr>

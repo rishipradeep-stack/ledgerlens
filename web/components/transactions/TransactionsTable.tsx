@@ -75,7 +75,7 @@ export default function TransactionsTable({ params, setFilters, version, latest,
   const filtered = Boolean(q || category || type || anomaly);
 
   return (
-    <section className="rounded-lg border border-border bg-card" aria-labelledby="txn-title">
+    <section className="border-t border-border" aria-labelledby="txn-title">
       <div className="flex flex-wrap items-center gap-2 border-b border-border p-4">
         <h2 id="txn-title" className="mr-auto font-medium">
           Transactions
@@ -89,14 +89,14 @@ export default function TransactionsTable({ params, setFilters, version, latest,
             maxLength={100}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search merchant or narration"
-            className="w-60 rounded border border-border bg-background py-1.5 pl-8 pr-2 text-sm"
+            className="w-60 rounded-sm border border-border bg-background py-1.5 pl-8 pr-2 text-sm"
           />
         </label>
         <select
           aria-label="Filter by category"
           value={category}
           onChange={(e) => setFilters({ category: e.target.value || null })}
-          className="rounded border border-border bg-background px-2 py-1.5 text-sm"
+          className="rounded-sm border border-border bg-background px-2 py-1.5 text-sm"
         >
           <option value="">All categories</option>
           {CATEGORIES.map((c) => (
@@ -107,7 +107,7 @@ export default function TransactionsTable({ params, setFilters, version, latest,
           aria-label="Filter by direction"
           value={type}
           onChange={(e) => setFilters({ type: e.target.value || null })}
-          className="rounded border border-border bg-background px-2 py-1.5 text-sm"
+          className="rounded-sm border border-border bg-background px-2 py-1.5 text-sm"
         >
           <option value="">Money in and out</option>
           <option value="DEBIT">Money out</option>
@@ -141,7 +141,7 @@ export default function TransactionsTable({ params, setFilters, version, latest,
             a.click();
             URL.revokeObjectURL(url);
           }}
-          className="inline-flex items-center gap-1 rounded border border-border bg-background px-2.5 py-1.5 text-sm disabled:opacity-40"
+          className="inline-flex items-center gap-1 rounded-sm border border-border bg-background px-2.5 py-1.5 text-sm disabled:opacity-40"
         >
           <Download size={14} aria-hidden /> Export CSV
         </button>
@@ -199,14 +199,14 @@ export default function TransactionsTable({ params, setFilters, version, latest,
           <button
             onClick={() => setFilters({ page: page > 2 ? String(page - 1) : null })}
             disabled={page <= 1 || loading}
-            className="inline-flex items-center gap-1 rounded border border-border px-2.5 py-1 disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-sm border border-border px-2.5 py-1 disabled:opacity-40"
           >
             <ChevronLeft size={15} aria-hidden /> Previous
           </button>
           <button
             onClick={() => setFilters({ page: String(page + 1) })}
             disabled={!result || to >= result.total || loading}
-            className="inline-flex items-center gap-1 rounded border border-border px-2.5 py-1 disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-sm border border-border px-2.5 py-1 disabled:opacity-40"
           >
             Next <ChevronRight size={15} aria-hidden />
           </button>

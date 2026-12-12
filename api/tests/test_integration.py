@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from app.database import load_dotenv  # noqa: F401  (loads api/.env)
 from app.main import app
 
+os.environ["ALLOWED_EMAILS"] = ""  # test users have random emails; a personal allowlist in .env must not block them
 URL, KEY = os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_ANON_KEY")
 SERVICE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")  # tests only, to make an admin user; the API never uses it
 
@@ -28,6 +29,11 @@ def _supabase_up() -> bool:
 
 pytestmark = pytest.mark.skipif(not _supabase_up(), reason="local Supabase not running")
 client = TestClient(app)
+
+
+def _load(headers):
+    csv = Path("app/demo/demo_statement.csv").read_bytes()
+    return client.post("/api/statements/upload", headers=headers, files={"file": ("statement.csv", csv, "text/csv")})
 
 
 def _new_user(admin: bool = False) -> dict:
@@ -47,7 +53,7 @@ def _new_user(admin: bool = False) -> dict:
 @pytest.fixture(scope="module")
 def alice():
     headers = _new_user()
-    r = client.post("/api/demo/seed", headers=headers)
+    r = _load(headers)
     assert r.status_code == 201, r.text
     assert (r.json()["parsed"], r.json()["inserted"], r.json()["duplicates_skipped"], r.json()["anomalies"]) == (150, 150, 0, 5)
     return headers
@@ -80,7 +86,7 @@ def test_tokens_are_verified_locally(alice):
 
 
 def test_demo_seed_only_once(alice):
-    assert client.post("/api/demo/seed", headers=alice).status_code == 409
+    assert _load(alice).status_code == 409
 
 
 def test_overlapping_upload_skips_duplicates(alice):
@@ -185,7 +191,7 @@ def test_retrain_is_admin_only(alice):
 @pytest.mark.skipif(not SERVICE_KEY, reason="needs SUPABASE_SERVICE_ROLE_KEY to create an admin")
 def test_admin_retrain_uses_corrections():
     admin = _new_user(admin=True)
-    assert client.post("/api/demo/seed", headers=admin).status_code == 201
+    assert _load(admin).status_code == 201
     txn = client.get("/api/transactions", headers=admin, params={"search": "qwerty"}).json()["items"][0]
     client.patch(f"/api/transactions/{txn['id']}/category", headers=admin, json={"category": "Transfers & UPI"})
 
@@ -196,89 +202,28 @@ def test_admin_retrain_uses_corrections():
     assert body["promoted"] == (body["candidate"]["macro_f1"] >= body["previous"]["macro_f1"])
 
 
-# --- Phase 7: Ask Your Money. The LLM is mocked (it decides only the SQL); everything else is real. ---
-
-@pytest.fixture
-def llm_writes(monkeypatch):
-    """Make the 'LLM' answer with the SQL a test sets: llm_writes.sql = '...'."""
-    from app.auth import ask_limit, get_current_user
-    from app.ml import llm
-
-    class Reply:
-        sql = "select 1"
-
-    monkeypatch.setenv("OLLAMA_MODEL", "mock")
-    monkeypatch.setattr(llm, "chat_json", lambda *_: {"sql": Reply.sql, "chart_type": "table", "unit": "inr", "title": "Result"})
-    app.dependency_overrides[ask_limit] = get_current_user  # these tests ask more than 10 questions a minute
-    yield Reply
-    app.dependency_overrides.clear()
+# --- Ask Your Money: rules only, real database ---
 
 
-def _ask(headers, sql, writes):
-    writes.sql = sql
-    return client.post("/api/ask", headers=headers, json={"question": "test question"})
-
-
-def _user_id(headers):
-    payload = headers["Authorization"].split(".")[1]
-    return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))["sub"]
-
-
-def test_ask_answers_from_the_users_rows(alice, llm_writes):
-    r = _ask(alice, "select effective_category, sum(amount) as total from transactions where txn_type = 'DEBIT' "
-                    "group by 1 order by 2 desc", llm_writes)
+def test_ask_answers_from_the_users_rows_only(alice):
+    r = client.post("/api/ask", headers=alice, json={"question": "How many flagged anomalies?"})
     assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["sql"].endswith("\nLIMIT 100") and body["answer"] == f"Result: {len(body['rows'])} rows."
-    assert body["rows"][0]["total"] == max(row["total"] for row in body["rows"])
-    assert _ask(alice, "select count(*) as n from transactions", llm_writes).json()["rows"] == [{"n": 150}]
-    flagged = _ask(alice, "select txn_date, clean_merchant, amount, anomaly_reason from transactions where is_anomaly", llm_writes)
-    assert list(flagged.json()["rows"][0]) == ["txn_date", "clean_merchant", "amount", "anomaly_reason"]  # SELECT order kept
+    assert r.json()["rows"] == [{"count": 5}]
+    other = client.post("/api/ask", headers=_new_user(), json={"question": "How much did I spend?"})
+    assert other.json()["rows"] == []
 
 
-@pytest.mark.parametrize("sql", [
-    "DROP TABLE transactions",
-    "UPDATE transactions SET amount = 1",
-    "SELECT * FROM pg_catalog.pg_tables",
-    "select 1; drop table transactions",
-    "select set_config('request.jwt.claims', '{}', true)",
-    "select t.amount, c.name from transactions t, categories c",  # passes the Python check; the database blocks it
-])
-def test_ask_blocks_unsafe_sql(alice, llm_writes, sql):
-    r = _ask(alice, sql, llm_writes)
-    assert r.status_code == 422 and r.json()["detail"]["message"].startswith("Blocked:"), r.text
-    assert client.get("/api/transactions", headers=alice, params={"limit": 1}).json()["total"] == 150  # nothing changed
+def test_ask_refuses_what_it_does_not_understand(alice):
+    r = client.post("/api/ask", headers=alice, json={"question": "drop table transactions"})
+    assert r.status_code == 422 and "won't guess" in r.json()["detail"]["message"]
+    assert len(r.json()["detail"]["suggestions"]) == 3
 
 
-@pytest.mark.parametrize("sql", [
-    "drop table transactions",
-    "select 1; delete from transactions",
-    "select * from transactions -- x",
-    "select set_config('request.jwt.claims', '{\"sub\":\"00000000-0000-0000-0000-000000000000\"}', true)",
-    "select * from transactions, categories",
-    "select * from pg_catalog.pg_tables",
-])
-def test_database_gate_holds_when_the_api_is_skipped(alice, sql):
-    """Any signed-in user can call the function straight through PostgREST, so it must refuse on its own."""
-    r = httpx.post(f"{URL}/rest/v1/rpc/execute_readonly_user_query", json={"query_text": sql},
-                   headers={"apikey": KEY, **alice})
-    assert r.status_code in (401, 403) and r.json()["code"] == "42501", r.text
-    assert r.json()["message"].startswith("Blocked:") or "permission denied" in r.json()["message"]
-
-
-def test_ask_is_isolated_per_user(alice, llm_writes):
-    bob = _new_user()
-    assert _ask(bob, "select count(*) as n from transactions", llm_writes).json()["rows"] == [{"n": 0}]
-    stolen = _ask(bob, f"select count(*) as n from transactions where user_id = '{_user_id(alice)}'", llm_writes)
-    assert stolen.json()["rows"] == [{"n": 0}]  # naming alice's id is not enough: RLS still applies
-    assert _ask(bob, "select count(*) as n from statements", llm_writes).json()["rows"] == [{"n": 0}]
-
-
-def test_ask_stops_slow_queries_after_3_seconds(alice, llm_writes):
-    started = time.monotonic()
-    r = _ask(alice, "select count(*) as n from transactions a, transactions b, transactions c, transactions d", llm_writes)
-    assert r.status_code == 422 and "3 seconds" in r.json()["detail"]["message"], r.text
-    assert time.monotonic() - started < 6  # the function's own 3 s limit, not the role's 8 s default
+def test_ask_suggestions_need_a_login_and_use_own_merchants(alice):
+    assert client.get("/api/ask/suggestions").status_code in (401, 403)
+    mine = client.get("/api/ask/suggestions", headers=alice).json()
+    theirs = client.get("/api/ask/suggestions", headers=_new_user()).json()
+    assert len(mine) > len(theirs)  # a new user gets the general questions only
 
 
 # --- Phase 8: bank SMS import, model transparency, delete my data ---
@@ -322,7 +267,7 @@ def test_model_info_shows_both_scores(alice):
 
 def test_delete_my_data_removes_only_mine(alice):
     carol = _new_user()
-    assert client.post("/api/demo/seed", headers=carol).status_code == 201
+    assert _load(carol).status_code == 201
     txn_id = client.get("/api/transactions", headers=carol, params={"limit": 1}).json()["items"][0]["id"]
     client.patch(f"/api/transactions/{txn_id}/category", headers=carol, json={"category": "Other"})
     alice_total = client.get("/api/transactions", headers=alice).json()["total"]
@@ -333,4 +278,4 @@ def test_delete_my_data_removes_only_mine(alice):
     assert client.get("/api/transactions", headers=alice).json()["total"] == alice_total
     assert client.delete("/api/me/data").status_code == 401
     # the account stays usable: the demo can be loaded again
-    assert client.post("/api/demo/seed", headers=carol).status_code == 201
+    assert _load(carol).status_code == 201

@@ -1,252 +1,255 @@
-"""100% local, zero-API-key 'Ask Your Money' engine using sentence-transformers (all-MiniLM-L6-v2 on CPU)."""
+"""Ask Your Money: fixed rules, no AI model, so an answer is either exact or refused.
 
-from __future__ import annotations
+Every word of the question must be understood (a period, a merchant from your own data, a category, or a
+known keyword). One unknown word and nothing is answered: guessing is how totals go quietly wrong.
+"""
 
 import calendar
-import os
+import difflib
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, timedelta
-from typing import Any
+from decimal import Decimal
 
-import httpx
-import numpy as np
+from app.ml.training_data import CATEGORIES
 
-from app.sql_guard import check as check_sql
-
-_EMBEDDER: Any = None
-_ANCHOR_EMBEDDINGS: np.ndarray | None = None
-
-INTENT_ANCHORS: dict[str, str] = {
-    "spending": "total money spent debits expenses outgoing payments",
-    "income": "total money received income salary credits deposits refunds",
-    "category_breakdown": "spending breakdown by category grouped expenses",
-    "top_merchants": "top merchants stores vendors where I spent the most",
-    "largest_unusual": "largest biggest unusual flagged anomaly transactions",
-    "recurring": "recurring subscriptions monthly bills autopay",
+EXAMPLES = "Try: \"How much did I spend on Swiggy last month?\", \"Top 5 merchants\", \"Spending by category in March\"."
+MONTHS = {name.lower(): i for names in (calendar.month_name, calendar.month_abbr) for i, name in enumerate(names) if i}
+CATEGORY_WORDS = {
+    **{c.lower(): c for c in CATEGORIES},
+    "food": "Food & Dining", "dining": "Food & Dining", "travel": "Travel & Commute", "commute": "Travel & Commute",
+    "shopping": "Shopping", "bills": "Bills & Utilities", "utilities": "Bills & Utilities",
+    "transfers": "Transfers & UPI", "salary": "Salary & Income", "subscriptions": "Subscriptions",
 }
-_INTENT_KEYS = list(INTENT_ANCHORS.keys())
-
-_MONTH_MAP = {
-    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
-    "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
-    "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9, "oct": 10, "october": 10,
-    "nov": 11, "november": 11, "dec": 12, "december": 12,
+# keyword -> what it asks for; phrases are matched before single words
+KEYWORDS = {
+    "how many": "count", "number of": "count", "count": "count", "average": "average",
+    "by category": "by_category", "category breakdown": "by_category", "categories": "by_category",
+    "merchants": "by_merchant", "merchant": "by_merchant", "top": "top",
+    "largest": "largest", "biggest": "largest", "highest": "largest",
+    "anomalies": "flagged", "anomaly": "flagged", "unusual": "flagged", "flagged": "flagged",
+    "spend": "DEBIT", "spent": "DEBIT", "spending": "DEBIT", "paid": "DEBIT", "pay": "DEBIT", "expenses": "DEBIT",
+    "expense": "DEBIT", "debits": "DEBIT", "income": "CREDIT", "received": "CREDIT", "earned": "CREDIT",
+    "earn": "CREDIT", "credits": "CREDIT",
 }
+FILLER = {
+    "a", "all", "amount", "and", "are", "at", "by", "did", "do", "does", "for", "from", "give", "have", "how", "i", "in", "is",
+    "list", "me", "money", "much", "my", "of", "on", "or", "please", "show", "so", "far", "the", "to", "total",
+    "transaction", "transactions", "was", "were", "what", "category", "time",
+}
+# everyday words -> the merchants they mean, matched as whole words in the user's merchant names
+GROUPS = {
+    phrase: brands
+    for phrases, brands in [
+        (("grocery shopping", "groceries", "grocery"), ("bigbasket", "blinkit", "zepto", "dmart", "jiomart", "instamart")),
+        (("food delivery",), ("swiggy", "zomato")),
+        (("cabs", "cab", "taxi"), ("uber", "ola", "rapido")),
+        (("fuel", "petrol"), ("indian oil", "iocl", "hpcl", "bharat petroleum", "bpcl", "shell")),
+    ]
+    for phrase in phrases
+}
+# words one typo away from a known one that would change the meaning; so would any un-/non- word
+NEVER_CORRECT = {"least", "debt", "expensive", "over", "under", "above", "below", "except", "without", "before", "after"}
 
 
-def get_embedder():
-    """Lazy-load all-MiniLM-L6-v2 singleton on CPU."""
-    global _EMBEDDER
-    if _EMBEDDER is None:
-        from sentence_transformers import SentenceTransformer
-
-        _EMBEDDER = SentenceTransformer("all-MiniLM-L6-v2", device="cpu")
-    return _EMBEDDER
-
-
-def encode_texts(texts: list[str]) -> np.ndarray:
-    """Encode texts into L2-normalized embeddings for fast cosine similarity."""
-    if not texts:
-        return np.zeros((0, 384), dtype=np.float32)
-    embedder = get_embedder()
-    vecs = embedder.encode(texts, normalize_embeddings=True, convert_to_numpy=True)
-    return np.asarray(vecs, dtype=np.float32)
-
-
-def _inr(amount: float) -> str:
+def inr(amount: float) -> str:
+    """12345678.5 -> '₹1,23,45,678.50' (Indian digit grouping)."""
     whole, paise = f"{abs(amount):.2f}".split(".")
-    head, tail = whole[:-3], whole[-3:]
-    head = re.sub(r"\B(?=(\d{2})+$)", ",", head)
-    return f"{'-' if amount < 0 else ''}₹{head + ',' if head else ''}{tail}.{paise}"
+    head = re.sub(r"\B(?=(\d{2})+$)", ",", whole[:-3])
+    return f"{'-' if amount < 0 else ''}₹{head + ',' if head else ''}{whole[-3:]}.{paise}"
 
 
-def parse_date_window(question: str, anchor: date | None = None) -> tuple[date | None, date | None, str]:
-    """Parse relative date windows (this month, last month, last N days, month names) from question."""
-    ref = anchor or date.today()
-    q = question.lower()
-
-    if "this month" in q:
-        start = ref.replace(day=1)
-        return start, ref, f"{ref.strftime('%b %Y')}"
-    if "last month" in q:
-        first_this = ref.replace(day=1)
-        last_prev = first_this - timedelta(days=1)
-        return last_prev.replace(day=1), last_prev, f"{last_prev.strftime('%b %Y')}"
-    if m := re.search(r"\b(?:last|past)\s+(\d{1,3})\s+days?\b", q):
-        days = max(1, min(int(m.group(1)), 3650))
-        return ref - timedelta(days=days - 1), ref, f"last {days} days"
-    if "this year" in q:
-        return date(ref.year, 1, 1), ref, str(ref.year)
-    if "last year" in q:
-        return date(ref.year - 1, 1, 1), date(ref.year - 1, 12, 31), str(ref.year - 1)
-
-    for name, month_num in _MONTH_MAP.items():
-        if m := re.search(rf"\b{name}\b(?:\s+(20\d{{2}}))?", q):
-            year = int(m.group(1)) if m.group(1) else (ref.year if month_num <= ref.month else ref.year - 1)
-            last_day = calendar.monthrange(year, month_num)[1]
-            return date(year, month_num, 1), date(year, month_num, last_day), f"{calendar.month_abbr[month_num]} {year}"
-
-    return None, None, "all time"
+class NotUnderstood(ValueError):
+    pass
 
 
-def classify_intent(question: str) -> tuple[str, np.ndarray]:
-    """Return (best_intent, question_embedding) via cosine similarity against semantic anchors."""
-    global _ANCHOR_EMBEDDINGS
-    q_emb = encode_texts([question])[0]
-    if _ANCHOR_EMBEDDINGS is None:
-        _ANCHOR_EMBEDDINGS = encode_texts([INTENT_ANCHORS[k] for k in _INTENT_KEYS])
-    scores = _ANCHOR_EMBEDDINGS @ q_emb
-    best_idx = int(np.argmax(scores))
-    return _INTENT_KEYS[best_idx], q_emb
+def _take(text: str, phrase: str) -> tuple[bool, str]:
+    text, n = re.subn(rf"(?<![\w&]){re.escape(phrase)}(?![\w&])", " ", text)
+    return n > 0, text
 
 
-def _optional_ollama_phrase(question: str, summary: str) -> str:
-    """Optionally polish the answer via local Ollama if configured and responds within 3s."""
-    model = os.getenv("OLLAMA_MODEL", "").strip()
-    if not model:
-        return summary
-    host = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
-    try:
-        r = httpx.post(
-            f"{host}/api/chat",
-            json={
-                "model": model,
-                "stream": False,
-                "messages": [
-                    {"role": "system", "content": "Rephrase this verified financial summary in one concise sentence without changing any numbers."},
-                    {"role": "user", "content": f"Question: {question}\nSummary: {summary}"},
-                ],
-            },
-            timeout=3.0,
-        )
-        r.raise_for_status()
-        text = (r.json().get("message") or {}).get("content", "").strip()
-        return text or summary
-    except (httpx.HTTPError, ValueError):
-        return summary
+def _period(text: str, ref: date) -> tuple[date | None, date | None, str, str]:
+    """(start, end, label, question without the period). "This month" is the month of `ref`."""
+    found: list[tuple[date, date, str]] = []
+
+    def month(y: int, m: int):
+        found.append((date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1]), f"{calendar.month_abbr[m]} {y}"))
+
+    def cut(pattern, handle):
+        nonlocal text
+        for match in list(re.finditer(pattern, text)):
+            handle(match)
+        text = re.sub(pattern, " ", text)
+
+    prev = ref.replace(day=1) - timedelta(days=1)
+    cut(r"\bthis month\b", lambda _: month(ref.year, ref.month))
+    cut(r"\blast month\b", lambda _: month(prev.year, prev.month))
+    cut(r"\bthis year\b", lambda _: found.append((date(ref.year, 1, 1), date(ref.year, 12, 31), str(ref.year))))
+    cut(r"\blast year\b", lambda _: found.append((date(ref.year - 1, 1, 1), date(ref.year - 1, 12, 31), str(ref.year - 1))))
+    cut(r"\b(?:last|past) (\d{1,3}) days?\b",
+        lambda m: found.append((ref - timedelta(days=max(int(m[1]), 1) - 1), ref, f"the {m[1]} days to {ref:%d %b %Y}")))
+    names = "|".join(n for n in sorted(MONTHS, key=len, reverse=True) if n != "may")
+    # "may" is also a verb, so it only counts as a month after "in"/"for" or before a year
+    cut(rf"\b({names}|(?<=in )may|(?<=for )may|may(?= 20\d\d))\b(?: (20\d\d))?",
+        lambda m: month(int(m[2]) if m[2] else ref.year - (MONTHS[m[1]] > ref.month), MONTHS[m[1]]))
+    if len(found) > 1:
+        raise NotUnderstood("Ask about one period at a time.")
+    return (*found[0], text) if found else (None, None, "all time", text)
 
 
-def _build_readonly_sql(intent: str, start: date | None, end: date | None) -> str:
-    """Build a read-only SELECT representing the aggregation (checked by sql_guard)."""
-    where = []
-    if intent in ("spending", "category_breakdown", "top_merchants"):
-        where.append("txn_type = 'DEBIT'")
-    elif intent == "income":
-        where.append("txn_type = 'CREDIT'")
-    elif intent == "largest_unusual":
-        where.append("(is_anomaly = true OR txn_type = 'DEBIT')")
-    if start is not None:
-        where.append(f"txn_date >= date '{start.isoformat()}'")
-    if end is not None:
-        where.append(f"txn_date <= date '{end.isoformat()}'")
-    clause = f" WHERE {' AND '.join(where)}" if where else ""
-    if intent == "category_breakdown":
-        raw = f"SELECT effective_category AS label, SUM(amount) AS total FROM transactions{clause} GROUP BY effective_category ORDER BY total DESC"
-    elif intent == "top_merchants":
-        raw = f"SELECT clean_merchant AS label, SUM(amount) AS total FROM transactions{clause} GROUP BY clean_merchant ORDER BY total DESC"
-    elif intent == "largest_unusual":
-        raw = f"SELECT txn_date, clean_merchant, amount, effective_category FROM transactions{clause} ORDER BY amount DESC LIMIT 10"
-    else:
-        raw = f"SELECT COALESCE(SUM(amount), 0) AS total, COUNT(*) AS count FROM transactions{clause}"
-    return check_sql(raw)
+def _clean(text: str) -> str:
+    return " ".join(re.sub(r"[?!,.\"]", " ", text.lower()).split())
 
 
-def ask_your_money(db: Any, user_id: str, question: str, sim_threshold: float = 0.36) -> dict[str, Any]:
-    """Answer a natural-language question using local embeddings + parameterized user-scoped queries."""
-    newest_res = (
-        db.table("transactions")
-        .select("txn_date")
-        .eq("user_id", user_id)
-        .order("txn_date", desc=True)
-        .limit(1)
-        .execute()
-        .data
-    )
-    anchor_date = date.fromisoformat(newest_res[0]["txn_date"]) if newest_res else date.today()
-    start, end, period_label = parse_date_window(question, anchor_date)
-    intent, q_emb = classify_intent(question)
+def _correct(text: str, merchants: list[str]) -> tuple[str, list[str]]:
+    """Fix near-miss spellings against the words this module knows, and say what was assumed."""
+    phrases = [*KEYWORDS, *CATEGORY_WORDS, *GROUPS, *MONTHS, *FILLER, *map(_clean, merchants)]
+    vocab = {w for p in phrases for w in p.split()} | {"this", "last", "past", "month", "year", "days", "top"}
+    words, assumed = text.split(), []
+    for i, w in enumerate(words):
+        if len(w) < 4 or not w.isalpha() or w in vocab or w in NEVER_CORRECT or w.startswith(("un", "non")):
+            continue
+        if close := difflib.get_close_matches(w, sorted(vocab), n=1, cutoff=0.8):
+            assumed.append(f'"{w}" as "{close[0]}"')
+            words[i] = close[0]
+    return " ".join(words), assumed
 
-    q = (
-        db.table("transactions")
-        .select("id,txn_date,raw_narration,clean_merchant,txn_type,amount,effective_category,is_anomaly")
-        .eq("user_id", user_id)
-    )
-    if start is not None:
-        q = q.gte("txn_date", start.isoformat())
-    if end is not None:
-        q = q.lte("txn_date", end.isoformat())
-    txns: list[dict[str, Any]] = q.order("txn_date", desc=True).limit(1000).execute().data or []
 
-    # Filter by intent polarity where appropriate
-    if intent in ("spending", "category_breakdown", "top_merchants"):
-        pool = [t for t in txns if t.get("txn_type") == "DEBIT"]
-    elif intent == "income":
-        pool = [t for t in txns if t.get("txn_type") == "CREDIT"]
-    else:
-        pool = txns
-
-    # Semantic match against (raw_narration + effective_category)
-    matched = pool
-    if pool and intent not in ("category_breakdown", "top_merchants"):
-        corpus = [f"{t.get('raw_narration', '')} {t.get('effective_category', '')}".strip() for t in pool]
-        sims = encode_texts(corpus) @ q_emb
-        if float(np.max(sims)) >= sim_threshold:
-            matched = [t for t, s in zip(pool, sims, strict=True) if float(s) >= sim_threshold]
-
-    total_amount = round(sum(float(t.get("amount") or 0) for t in matched), 2)
-    txn_count = len(matched)
-    sql = _build_readonly_sql(intent, start, end)
-
-    if intent == "category_breakdown":
-        by_cat: dict[str, float] = defaultdict(float)
-        for t in matched:
-            by_cat[t.get("effective_category") or "Other"] += float(t.get("amount") or 0)
-        ranked = sorted(by_cat.items(), key=lambda x: x[1], reverse=True)[:8]
-        rows = [{"category": k, "total": round(v, 2)} for k, v in ranked]
-        highlights = [f"{k}: {_inr(v)}" for k, v in ranked[:3]]
-        summary = f"Category breakdown ({period_label}): { _inr(total_amount) } across {txn_count} transactions."
-        chart_type, unit = "pie_chart", "inr"
-    elif intent == "top_merchants":
-        by_m: dict[str, float] = defaultdict(float)
-        for t in matched:
-            by_m[t.get("clean_merchant") or "Unknown"] += float(t.get("amount") or 0)
-        ranked = sorted(by_m.items(), key=lambda x: x[1], reverse=True)[:10]
-        rows = [{"merchant": k, "total": round(v, 2)} for k, v in ranked]
-        highlights = [f"{k}: {_inr(v)}" for k, v in ranked[:3]]
-        summary = f"Top merchants ({period_label}): { _inr(total_amount) } across {txn_count} transactions."
-        chart_type, unit = "bar_chart", "inr"
-    elif intent == "largest_unusual":
-        top = sorted(matched, key=lambda t: float(t.get("amount") or 0), reverse=True)[:10]
-        rows = [
-            {
-                "txn_date": t.get("txn_date"),
-                "merchant": t.get("clean_merchant"),
-                "amount": round(float(t.get("amount") or 0), 2),
-                "category": t.get("effective_category"),
-            }
-            for t in top
-        ]
-        highlights = [f"{r['merchant']} ({_inr(r['amount'])})" for r in rows[:3]]
-        summary = f"Largest transactions ({period_label}): {txn_count} matching items totaling {_inr(total_amount)}."
-        chart_type, unit = "table", "inr"
-    else:
-        rows = [{"total_amount": total_amount, "transaction_count": txn_count}]
-        top_m = sorted(matched, key=lambda t: float(t.get("amount") or 0), reverse=True)[:3]
-        highlights = [f"{t.get('clean_merchant') or 'Item'}: {_inr(float(t.get('amount') or 0))}" for t in top_m]
-        label = "Income" if intent == "income" else "Spending"
-        summary = f"{label} ({period_label}): {_inr(total_amount)} across {txn_count} transaction{'s' if txn_count != 1 else ''}."
-        chart_type, unit = "metric", "inr"
-
+def parse(question: str, merchants: list[str], ref: date) -> dict:
+    """The question as filters and an operation. Raises NotUnderstood rather than ignoring any word."""
+    text, assumed = _correct(_clean(question), merchants)
+    start, end, period, text = _period(text, ref)
+    named = []
+    for m in sorted(set(merchants), key=len, reverse=True):
+        hit, text = _take(text, _clean(m))
+        if hit:
+            named.append(m)
+    for phrase in sorted(GROUPS, key=len, reverse=True):
+        hit, text = _take(text, phrase)
+        if hit:
+            found = [m for m in sorted(set(merchants)) if any(re.search(rf"\b{b}(?:cabs)?\b", m.lower()) for b in GROUPS[phrase])]
+            if not found:
+                raise NotUnderstood(f"I don't see any {phrase} merchants in your transactions.")
+            named += [m for m in found if m not in named]
+    ops, limit, categories = set(), None, set()
+    if m := re.search(r"\btop (\d{1,2})\b", text):
+        limit, text = int(m[1]), text.replace(m[0], "top")
+        if not limit:
+            raise NotUnderstood("Top 0 would be an empty list. Try \"Top 5 merchants\".")
+    for phrase in sorted(KEYWORDS, key=len, reverse=True):
+        hit, text = _take(text, phrase)
+        if hit:
+            ops.add(KEYWORDS[phrase])
+    for phrase in sorted(CATEGORY_WORDS, key=len, reverse=True):
+        hit, text = _take(text, phrase)
+        if hit:
+            categories.add(CATEGORY_WORDS[phrase])
+    unknown = [w for w in text.split() if w not in FILLER]
+    if unknown:
+        raise NotUnderstood(f"I don't understand \"{' '.join(unknown)}\", so I won't guess. {EXAMPLES}")
+    if not (ops or named or categories):
+        raise NotUnderstood(f"I couldn't tell what to count. {EXAMPLES}")
+    if {"DEBIT", "CREDIT"} <= ops:
+        raise NotUnderstood("Ask about spending or income, one at a time.")
+    shapes = ops & {"count", "average", "by_category", "by_merchant", "largest", "flagged"}
+    if len(shapes) > 1 and shapes != {"count", "flagged"}:
+        raise NotUnderstood(f"Ask one thing at a time. {EXAMPLES}")
+    if "top" in ops and "by_merchant" not in ops and "largest" not in ops:
+        raise NotUnderstood(f"Top what? {EXAMPLES}")
+    income = "DEBIT" not in ops and ("CREDIT" in ops or categories == {"Salary & Income"})
     return {
-        "question": question,
-        "answer": _optional_ollama_phrase(question, summary),
-        "title": f"{intent.replace('_', ' ').title()} ({period_label})",
-        "sql": sql,
-        "chart_type": chart_type,
-        "unit": unit,
-        "rows": rows,
-        "total_amount": total_amount,
-        "transaction_count": txn_count,
-        "highlights": highlights,
+        "start": start, "end": end, "period": period, "merchants": named, "categories": categories,
+        "ops": ops, "limit": limit, "assumed": assumed, "txn_type": "CREDIT" if income else "DEBIT",
     }
+
+
+def suggestions(merchants: list[str], ref: date) -> list[str]:
+    """Ready-made questions for the user's own data. Only ones parse() accepts are returned."""
+    top = [m for m, _ in Counter(m for m in merchants if m != "Unknown").most_common(30)]  # keeps the list short enough to scroll
+    asks = [
+        "How much did I spend this month?", "How much did I spend last month?", "What is my income?",
+        "Spending by category", "Spending by category last month", "Top 5 merchants", "Largest spend this month",
+        "How many transactions this month?", "Show all flagged anomalies",
+        *(f"How much did I spend on {c}?" for c in CATEGORIES if c != "Salary & Income"),
+        *(f"How much did I spend on {g}?" for g in ("groceries", "food delivery", "cab", "fuel")),
+        *(f"How much did I spend on {m}?" for m in top),
+        *(f"How many transactions at {m}?" for m in top),
+    ]
+
+    def understood(question: str) -> bool:
+        try:
+            parse(question, merchants, ref)
+        except NotUnderstood:
+            return False
+        return True
+
+    return [a for a in asks if understood(a)]
+
+
+def closest(question: str, options: list[str], n: int = 3) -> list[str]:
+    """The options sharing the most words with a question that wasn't understood, typos allowed."""
+    words = [w for w in _clean(question).split() if len(w) >= 3 and w not in FILLER]
+
+    def score(option: str) -> int:
+        theirs = _clean(option).split()
+        return sum(bool(difflib.get_close_matches(w, theirs, n=1, cutoff=0.75)) for w in words)
+
+    return sorted(options, key=score, reverse=True)[:n]  # stable: no match leaves the general ones first
+
+
+def answer(q: dict, rows: list[dict]) -> dict:
+    """rows: the user's transactions inside q's period. All arithmetic is exact decimal."""
+    ops = q["ops"]
+    flagged = "flagged" in ops
+    # anomalies and counts cover money in and out unless one was asked for
+    both = bool(ops & {"flagged", "count"}) and not ops & {"DEBIT", "CREDIT"}
+    picked = [
+        r for r in rows
+        if (both or r["txn_type"] == q["txn_type"])
+        and (not flagged or r["is_anomaly"])
+        and (not q["merchants"] or r["clean_merchant"] in q["merchants"])
+        and (not q["categories"] or r["effective_category"] in q["categories"])
+    ]
+    total = float(sum((Decimal(str(r["amount"])) for r in picked), Decimal(0)))
+    what = "Flagged transactions" if flagged else "Transactions" if both else "Income" if q["txn_type"] == "CREDIT" else "Spending"
+    scope = [*sorted(q["categories"]), *q["merchants"], q["period"]]
+    title = f"{what} · {' · '.join(scope)}"
+    basis = f"{len(picked)} matching transaction{'s' if len(picked) != 1 else ''}, {inr(total)} in all"
+    if both:
+        basis = basis.split(",")[0]  # adding money in to money out would mean nothing
+    unit, chart = "inr", "table"
+
+    def listing(items: list[dict]) -> list[dict]:
+        return [{"date": r["txn_date"], "merchant": r["clean_merchant"], "amount": float(r["amount"]),
+                 "category": r["effective_category"]} for r in items]
+
+    if not picked:
+        out, text = [], f"{title}: no matching transactions."
+    elif "by_category" in ops or "by_merchant" in ops:
+        field, label = ("effective_category", "category") if "by_category" in ops else ("clean_merchant", "merchant")
+        groups: dict[str, Decimal] = defaultdict(Decimal)
+        for r in picked:
+            groups[r[field] or "Uncategorised"] += Decimal(str(r["amount"]))
+        ranked = sorted(groups.items(), key=lambda kv: (-kv[1], kv[0]))[: q["limit"] or 100]
+        out = [{label: k, "total": float(v)} for k, v in ranked]
+        chart = "bar_chart"
+        text = f"{title}: {ranked[0][0]} is highest at {inr(float(ranked[0][1]))}."
+    elif "largest" in ops:
+        out = listing(sorted(picked, key=lambda r: -float(r["amount"]))[: q["limit"] or 10])
+        text = f"{title}: the largest is {inr(out[0]['amount'])} at {out[0]['merchant']}."
+    elif "count" in ops:
+        out, unit, chart = [{"count": len(picked)}], "count", "metric"
+        text = f"{title}: {len(picked)} transaction{'s' if len(picked) != 1 else ''}."
+    elif "average" in ops:
+        mean = round(total / len(picked), 2)
+        out, chart = [{"average": mean}], "metric"
+        text = f"{title}: {inr(mean)} per transaction."
+    elif flagged:
+        out = listing(picked[:100])
+        text = f"{title}: {len(picked)} found, {inr(total)}."
+    else:
+        out, chart = [{"total": total}], "metric"
+        text = f"{title}: {inr(total)}."
+    if q["assumed"]:
+        text += f" I read {', '.join(q['assumed'])}."
+    return {"answer": text, "title": title, "basis": basis, "chart_type": chart, "unit": unit, "rows": out}

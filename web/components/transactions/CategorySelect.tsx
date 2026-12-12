@@ -14,7 +14,7 @@ export default function CategorySelect({ txn, onChange }: { txn: Transaction; on
         title={badge ? `Model guessed ${txn.category ?? "nothing"}` : `Chosen by ${predictionNote(txn)}`}
         value={current}
         onChange={(e) => onChange(e.target.value)}
-        className="max-w-44 rounded border border-transparent bg-transparent py-0.5 hover:border-border focus:border-border"
+        className="max-w-44 rounded-sm border border-transparent bg-transparent py-0.5 hover:border-border focus:border-border"
       >
         {!current && <option value="">Uncategorised</option>}
         {CATEGORIES.map((c) => (
@@ -22,10 +22,10 @@ export default function CategorySelect({ txn, onChange }: { txn: Transaction; on
         ))}
       </select>
       {badge ? (
-        <span className="rounded-full border border-border px-2 text-xs text-muted">{badge}</span>
+        <span className="border border-border px-2 text-xs text-muted">{badge}</span>
       ) : (
         txn.prediction_source && (
-          <span className="rounded-full border border-border px-2 text-xs text-muted" title={`Chosen by ${predictionNote(txn)}`}>
+          <span className="border border-border px-2 text-xs text-muted" title={`Chosen by ${predictionNote(txn)}`}>
             {SOURCE_LABEL[txn.prediction_source]}
           </span>
         )

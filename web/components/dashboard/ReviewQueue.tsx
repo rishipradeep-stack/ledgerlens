@@ -1,20 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Check, ListChecks } from "lucide-react";
-import { api, type ModelInfo, type Transaction } from "@/lib/api";
+import type { Transaction } from "@/lib/api";
 import { CATEGORIES, categoryColor, formatDate, inrExact, LOW_CONFIDENCE, predictionNote } from "@/lib/format";
 
 type Props = { transactions: Transaction[]; onCorrect: (txn: Transaction, category: string) => Promise<void> };
 
 export default function ReviewQueue({ transactions, onCorrect }: Props) {
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
-  const [model, setModel] = useState<ModelInfo | null>(null);
-
-  useEffect(() => {
-    api.modelInfo().then(setModel).catch(() => setModel(null)); // nice to have; the queue works without it
-  }, []);
-
   // Least confident first. A row leaves the queue as soon as the user confirms or corrects it.
   const queue = transactions
     .filter((t) => !t.user_corrected_category && (t.confidence_score ?? 0) < LOW_CONFIDENCE && !skipped.has(t.id))
@@ -37,7 +31,7 @@ export default function ReviewQueue({ transactions, onCorrect }: Props) {
 
   return (
     <section
-      className="rounded-lg border border-border bg-card p-4 outline-none focus-visible:ring-2 focus-visible:ring-[var(--series-1)]"
+      className="border-t border-border pt-4 outline-none focus-visible:ring-2 focus-visible:ring-[var(--series-1)]"
       aria-labelledby="review-title"
       tabIndex={0}
       onKeyDown={onKeyDown}
@@ -46,11 +40,6 @@ export default function ReviewQueue({ transactions, onCorrect }: Props) {
         <h2 id="review-title" className="flex items-center gap-1.5 font-medium">
           <ListChecks size={16} aria-hidden /> Review queue <span className="text-muted">({queue.length})</span>
         </h2>
-        {model && (
-          <span className="text-xs text-muted" title={`Trained ${model.trained_at} on ${model.n_train} examples`}>
-            Model F1 {model.macro_f1.toFixed(2)} on unseen merchants
-          </span>
-        )}
       </div>
 
       {!current ? (
@@ -78,11 +67,11 @@ export default function ReviewQueue({ transactions, onCorrect }: Props) {
               <button
                 key={c}
                 onClick={() => choose(c)}
-                className={`flex items-center gap-2 rounded border px-2 py-1.5 text-left text-sm ${
+                className={`flex items-center gap-2 rounded-sm border px-2 py-1.5 text-left text-sm ${
                   c === current.category ? "border-foreground" : "border-border"
                 }`}
               >
-                <kbd className="rounded border border-border px-1 font-mono text-xs">{i + 1}</kbd>
+                <kbd className="rounded-sm border border-border px-1 font-mono text-xs">{i + 1}</kbd>
                 <span className="size-2 shrink-0 rounded-sm" style={{ background: categoryColor(c) }} aria-hidden />
                 <span className="truncate">{c}</span>
                 {c === current.category && <Check size={14} className="ml-auto shrink-0" aria-label="model guess" />}
@@ -90,7 +79,7 @@ export default function ReviewQueue({ transactions, onCorrect }: Props) {
             ))}
             <button
               onClick={() => setSkipped((s) => new Set(s).add(current.id))}
-              className="rounded border border-dashed border-border px-2 py-1.5 text-sm text-muted"
+              className="rounded-sm border border-dashed border-border px-2 py-1.5 text-sm text-muted"
             >
               <kbd className="mr-1 font-mono text-xs">S</kbd> Skip
             </button>

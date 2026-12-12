@@ -70,29 +70,17 @@ export type SubscriptionSummary = {
   as_of: string | null; // newest debit: detection is relative to it, not to today
 };
 
-export type ChartType = "metric" | "bar_chart" | "pie_chart" | "table";
+export type ChartType = "metric" | "bar_chart" | "table";
 
 export type AskResult = {
   question: string;
-  answer: string; // built by the API from the rows, never written by the LLM
+  answer: string;
   title: string;
-  sql: string; // exactly what ran
+  basis: string; // what was counted
   chart_type: ChartType;
-  unit: "inr" | "count" | "none";
+  unit: "inr" | "count";
   rows: Record<string, string | number | boolean | null>[];
 };
-
-export type ModelInfo = {
-  kind: string;
-  macro_f1: number; // on merchants the model never saw (grouped CV)
-  random_split_f1: number | null; // same model on a random split: inflated, for comparison
-  per_category_f1: Record<string, number> | null;
-  n_train: number;
-  n_feedback: number;
-  trained_at: string;
-};
-
-export type RetrainResult = { feedback_rows: number; previous: ModelInfo; candidate: ModelInfo; promoted: boolean; forced: boolean };
 
 export type TransactionFilters = {
   limit?: number;
@@ -211,10 +199,6 @@ export const api = {
     });
   },
 
-  seedDemo() {
-    return request<StatementSummary>("/api/demo/seed", { method: "POST" });
-  },
-
   subscriptions() {
     return request<SubscriptionSummary>("/api/subscriptions");
   },
@@ -227,15 +211,11 @@ export const api = {
     });
   },
 
-  modelInfo() {
-    return request<ModelInfo>("/api/ml/model");
+  askSuggestions() {
+    return request<string[]>("/api/ask/suggestions");
   },
 
   deleteMyData() {
     return request<{ statements_deleted: number; transactions_deleted: number }>("/api/me/data", { method: "DELETE" });
-  },
-
-  retrainFromFeedback() {
-    return request<RetrainResult>("/api/ml/retrain-from-feedback", { method: "POST" }); // admins only (403 otherwise)
   },
 };

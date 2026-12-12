@@ -51,7 +51,8 @@ def require_admin(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
 def _client_ip(request: Request) -> str:
     forwarded = request.headers.get("x-forwarded-for", "")
     if forwarded:
-        return forwarded.split(",")[0].strip()
+        # the last entry is the one our proxy appended; earlier ones are whatever the client sent
+        return forwarded.split(",")[-1].strip()
     return request.client.host if request.client else "unknown"
 
 
@@ -69,6 +70,9 @@ def rate_limit(max_calls: int, per_seconds: float, ip_max_calls: int | None = No
             retry_after = int(window[0] + per_seconds - now) + 1
             raise HTTPException(429, "Too many requests, please wait a minute", headers={"Retry-After": str(retry_after)})
         window.append(now)
+        if len(calls) > 10_000:  # rotating users or addresses must not grow memory for ever
+            for stale in [k for k, w in calls.items() if not w or w[-1] <= now - per_seconds]:
+                del calls[stale]
 
     def check(user: CurrentUser = Depends(get_current_user), ip: str = Depends(_client_ip)) -> CurrentUser:
         now = time.monotonic()
@@ -83,4 +87,4 @@ def rate_limit(max_calls: int, per_seconds: float, ip_max_calls: int | None = No
 
 statement_limit = rate_limit(10, 60)  # shared by preview + upload: a statement takes both calls
 predict_limit = rate_limit(30, 60)  # up to 100 narrations per call
-ask_limit = rate_limit(10, 60)  # each question is an LLM call plus a query
+ask_limit = rate_limit(10, 60)  # each question reads all of the user's rows

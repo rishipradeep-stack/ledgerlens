@@ -1,7 +1,6 @@
 import hashlib
 import re
 from datetime import date, datetime
-from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
@@ -24,7 +23,6 @@ from app.sms_parser import parse_sms, split_messages
 router = APIRouter(prefix="/api", tags=["statements & transactions"])
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # statements are small; this stops huge uploads eating memory
-DEMO_STATEMENT = Path(__file__).parent.parent / "demo" / "demo_statement.csv"  # from ml/generate_sample.py
 COLUMNS = (
     "id,statement_id,txn_date,raw_narration,clean_merchant,payment_mode,txn_type,amount,balance,"
     "category,confidence_score,prediction_source,user_corrected_category,effective_category,is_anomaly,anomaly_reason,created_at"
@@ -183,15 +181,6 @@ async def import_sms(body: SmsPaste, user: CurrentUser = Depends(statement_limit
     )
 
 
-@router.post("/demo/seed", response_model=StatementSummary, status_code=201)
-async def seed_demo(user: CurrentUser = Depends(get_current_user)):
-    """Loads a synthetic 3-month HDFC-style statement (150 rows, 5 planted anomalies) into your account."""
-    try:
-        return await run_in_threadpool(_import, user, DEMO_STATEMENT.read_bytes(), "demo_statement.csv", "LedgerLens Demo Bank")
-    except HTTPException as e:
-        if e.status_code == 409:
-            raise HTTPException(409, "Demo data is already loaded in your account") from e
-        raise
 
 
 @router.get("/transactions", response_model=TransactionPage)
@@ -207,7 +196,7 @@ async def list_transactions(
     user: CurrentUser = Depends(get_current_user),
 ):
     # RLS already limits rows to this user; the explicit filter lets Postgres use the (user_id, txn_date) index.
-    q = user_client(user.token).table("transactions").select(COLUMNS, count="exact").eq("user_id", user.id)
+    q = user_client(user.token).table("transactions_decrypted").select(COLUMNS, count="exact").eq("user_id", user.id)
     if category:
         q = q.eq("effective_category", category)
     if txn_type:
@@ -238,7 +227,7 @@ async def export_transactions_csv(user: CurrentUser = Depends(get_current_user))
     """Exports the caller's transactions as a formula-injection-safe CSV download."""
     export_cols = ["txn_date", "clean_merchant", "raw_narration", "payment_mode", "txn_type", "amount", "effective_category", "is_anomaly"]
     rows = await run_in_threadpool(
-        lambda: user_client(user.token).table("transactions").select(",".join(export_cols))
+        lambda: user_client(user.token).table("transactions_decrypted").select(",".join(export_cols))
         .eq("user_id", user.id).order("txn_date", desc=True).limit(1000).execute().data,
     )
     csv_body = rows_to_safe_csv(rows, export_cols)
@@ -295,7 +284,11 @@ async def update_category(txn_id: UUID, body: CategoryUpdate, user: CurrentUser 
         # Someone else's id looks exactly like a missing one: no hint that it exists.
         raise HTTPException(404, "Transaction not found")
     summary_cache.invalidate_user(user.id)
-    return res.data[0]
+    # the update returns the stored (encrypted) row; read it back decrypted
+    row = await run_in_threadpool(
+        lambda: user_client(user.token).table("transactions_decrypted").select(COLUMNS).eq("id", str(txn_id)).execute().data,
+    )
+    return row[0]
 
 
 class DeletedData(BaseModel):

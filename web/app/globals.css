@@ -28,6 +28,9 @@
   --color-good: var(--good);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+  /* nearly square corners everywhere */
+  --radius-sm: 2px;
+  --radius-md: 2px;
 }
 
 @media (prefers-color-scheme: dark) {

@@ -8,7 +8,16 @@
 
 ## 1. Production Supabase Automated Backups & PITR
 1. Enable **Daily Backups** (7+ days) or **Point-in-Time Recovery (PITR)** in **Supabase Dashboard -> Database -> Backups**.
-2. Store the **master column-encryption key** (`ledgerlens_field_key` in Supabase Vault and `FIELD_ENCRYPTION_KEY` in Render/secrets manager) in an out-of-band secrets vault (1Password / AWS Secrets Manager / GCP Secret Manager). **Without the encryption key, encrypted `raw_narration_enc` columns in backups cannot be decrypted.**
+2. **Save the column-encryption key somewhere else** (a password manager). The migration creates it in Supabase Vault, and Vault's own root key is not part of a database dump, so **a dump restored into a new project cannot decrypt the narrations without this copy.** In the SQL editor:
+   ```sql
+   select decrypted_secret from vault.decrypted_secrets where name = 'ledgerlens_field_key';
+   ```
+   A restore brings back the encrypted rows but not this secret (checked: restored rows match, Vault is empty). Set it before anyone uses the app:
+   ```sql
+   select vault.create_secret('<saved key>', 'ledgerlens_field_key');
+   -- if `db push` already created one in the new project:
+   select vault.update_secret((select id from vault.secrets where name = 'ledgerlens_field_key'), '<saved key>');
+   ```
 
 ## 2. Creating a Local / Self-Hosted Backup
 - **Windows (PowerShell):**
