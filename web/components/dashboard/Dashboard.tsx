@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import Link from "next/link";
-import { BrainCircuit, LogOut } from "lucide-react";
+import { LogOut } from "lucide-react";
 import { api, ApiError, type StatementSummary, type SubscriptionSummary, type Transaction } from "@/lib/api";
 import { supabase } from "@/lib/supabase";
 import AnomaliesPanel from "@/components/dashboard/AnomaliesPanel";
@@ -120,9 +119,6 @@ export default function Dashboard() {
               <UploadZone compact onImported={(s) => imported(s, s.filename)} onError={fail} />
             </>
           )}
-          <Link href="/model" className="inline-flex items-center gap-1.5 rounded border border-border px-3 py-1.5 text-sm">
-            <BrainCircuit size={16} aria-hidden /> Model
-          </Link>
           <DeleteMyData
             onDeleted={(d) => {
               setNotice({
@@ -134,7 +130,7 @@ export default function Dashboard() {
             }}
             onError={fail}
           />
-          <button onClick={signOut} className="inline-flex items-center gap-1.5 rounded border border-border px-3 py-1.5 text-sm">
+          <button onClick={signOut} className="inline-flex items-center gap-1.5 rounded-sm border border-border px-3 py-1.5 text-sm">
             <LogOut size={16} aria-hidden /> Sign out
           </button>
         </div>
@@ -143,7 +139,7 @@ export default function Dashboard() {
       {notice && (
         <div
           role={notice.kind === "error" ? "alert" : "status"}
-          className={`flex items-start justify-between gap-4 rounded border px-4 py-3 text-sm ${
+          className={`flex items-start justify-between gap-4 rounded-sm border px-4 py-3 text-sm ${
             notice.kind === "error" ? "border-critical text-critical" : "border-border bg-card"
           }`}
         >
@@ -168,17 +164,13 @@ export default function Dashboard() {
         <EmptyState
           onImported={imported}
           onError={fail}
-          onAlreadyLoaded={() => {
-            setNotice({ kind: "ok", text: "Demo data is already in your account." });
-            reload();
-          }}
         />
       )}
 
       {all && all.length > 0 && (
         <>
           <KpiCards transactions={all} />
-          <AskPanel onAuthError={fail} />
+          <AskPanel transactions={all} onAuthError={fail} />
           <div className="grid gap-6 lg:grid-cols-2">
             <SpendByCategoryChart
               transactions={all}

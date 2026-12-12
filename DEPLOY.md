@@ -263,7 +263,7 @@ curl.exe -si -X OPTIONS "$API/health" -H "Origin: $WEB" -H "Access-Control-Reque
 curl.exe -si -X OPTIONS "$API/health" -H "Origin: https://evil.example" -H "Access-Control-Request-Method: GET" | Select-String "^HTTP|access-control-allow-origin"
 ```
 
-**3. Login.** Open `$WEB`, sign in as smoke user A, and click **Load demo statement** on the empty dashboard. Then get tokens for the API checks. A credential dialog opens each time, so passwords stay out of shell history.
+**3. Login.** Open `$WEB`, sign in as smoke user A, and upload `api/app/demo/demo_statement.csv` on the empty dashboard. Then get tokens for the API checks. A credential dialog opens each time, so passwords stay out of shell history.
 ```powershell
 function Get-SbSession($msg) { $c = Get-Credential -Message $msg; Invoke-RestMethod -Method Post "$SB/auth/v1/token?grant_type=password" -Headers @{ apikey = $KEY } -ContentType "application/json" -Body (@{ email = $c.UserName; password = $c.GetNetworkCredential().Password } | ConvertTo-Json) }
 ```

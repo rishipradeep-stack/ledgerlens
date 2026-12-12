@@ -15,7 +15,7 @@ export default function DeleteMyData({ onDeleted, onError }: Props) {
     <>
       <button
         onClick={() => setOpen(true)}
-        className="inline-flex items-center gap-1.5 rounded border border-border px-3 py-1.5 text-sm"
+        className="inline-flex items-center gap-1.5 rounded-sm border border-border px-3 py-1.5 text-sm"
       >
         <Trash2 size={16} aria-hidden /> Delete my data
       </button>
@@ -54,7 +54,7 @@ function Confirm({ onClose, onDeleted, onError }: Props & { onClose: () => void 
       }}
       aria-labelledby="delete-title"
       aria-describedby="delete-desc"
-      className="m-auto w-[min(30rem,calc(100vw-2rem))] rounded-lg border border-border bg-background p-0 text-foreground"
+      className="m-auto w-[min(30rem,calc(100vw-2rem))]  border border-border bg-background p-0 text-foreground"
     >
       <form
         className="space-y-3 p-5"
@@ -83,17 +83,17 @@ function Confirm({ onClose, onDeleted, onError }: Props & { onClose: () => void 
             onChange={(e) => setTyped(e.target.value)}
             autoComplete="off"
             autoFocus
-            className="mt-1 w-full rounded border border-border bg-background px-3 py-1.5 font-mono"
+            className="mt-1 w-full rounded-sm border border-border bg-background px-3 py-1.5 font-mono"
           />
         </label>
         <div className="flex justify-end gap-3 pt-2">
-          <button type="button" onClick={onClose} disabled={busy} className="rounded border border-border px-4 py-2 text-sm">
+          <button type="button" onClick={onClose} disabled={busy} className="rounded-sm border border-border px-4 py-2 text-sm">
             Cancel
           </button>
           <button
             type="submit"
             disabled={busy || typed !== WORD}
-            className="inline-flex items-center gap-2 rounded bg-critical px-4 py-2 text-sm font-medium text-background disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-sm bg-critical px-4 py-2 text-sm font-medium text-background disabled:opacity-50"
           >
             {busy && <LoaderCircle size={16} className="animate-spin" aria-hidden />}
             Delete everything

@@ -49,7 +49,7 @@ export default function PreviewDialog({ name, result, onCancel, onConfirm }: Pro
         if (!busy) onCancel();
       }}
       aria-labelledby="preview-title"
-      className="m-auto w-[min(56rem,calc(100vw-2rem))] rounded-lg border border-border bg-background p-0 text-foreground"
+      className="m-auto w-[min(56rem,calc(100vw-2rem))]  border border-border bg-background p-0 text-foreground"
     >
       <div className="flex max-h-[85vh] flex-col">
         <header className="flex items-start justify-between gap-4 border-b border-border p-4">
@@ -59,7 +59,7 @@ export default function PreviewDialog({ name, result, onCancel, onConfirm }: Pro
             </h2>
             <p className="text-sm text-muted">Nothing is saved until you confirm.</p>
           </div>
-          <button onClick={onCancel} disabled={busy} aria-label="Close preview" className="rounded p-1">
+          <button onClick={onCancel} disabled={busy} aria-label="Close preview" className="rounded-sm p-1">
             <X size={18} aria-hidden />
           </button>
         </header>
@@ -72,7 +72,7 @@ export default function PreviewDialog({ name, result, onCancel, onConfirm }: Pro
               ["Money out", inrExact(total("DEBIT"))],
               ["Dates", `${formatDate(dates[0])} – ${formatDate(dates[dates.length - 1])}`],
             ].map(([label, value]) => (
-              <div key={label} className="rounded border border-border bg-card p-3">
+              <div key={label} className="rounded-sm border border-border bg-card p-3">
                 <dt className="text-muted">{label}</dt>
                 <dd className="font-medium tabular-nums">{value}</dd>
               </div>
@@ -81,14 +81,14 @@ export default function PreviewDialog({ name, result, onCancel, onConfirm }: Pro
 
           <p className="flex flex-wrap gap-2 text-sm" aria-label="Payment modes found">
             {modes.map(([mode, n]) => (
-              <span key={mode} className="rounded-full border border-border px-2.5 py-0.5">
+              <span key={mode} className="border border-border px-2.5 py-0.5">
                 {mode} <span className="text-muted">{n}</span>
               </span>
             ))}
           </p>
 
           {result.warnings.length > 0 && (
-            <div className="rounded border border-border p-3 text-sm">
+            <div className="rounded-sm border border-border p-3 text-sm">
               <p className="flex items-center gap-1.5 font-medium">
                 <TriangleAlert size={15} className="text-critical" aria-hidden />
                 {result.warnings.length} row{result.warnings.length > 1 ? "s" : ""} could not be read and will be skipped
@@ -101,7 +101,7 @@ export default function PreviewDialog({ name, result, onCancel, onConfirm }: Pro
             </div>
           )}
 
-          <div className="overflow-x-auto rounded border border-border">
+          <div className="overflow-x-auto rounded-sm border border-border">
             <table className="w-full text-left text-sm">
               <thead className="sticky top-0 bg-card">
                 <tr>
@@ -143,16 +143,16 @@ export default function PreviewDialog({ name, result, onCancel, onConfirm }: Pro
               onChange={(e) => setBankName(e.target.value)}
               maxLength={100}
               placeholder="e.g. HDFC Bank"
-              className="w-36 rounded border border-border bg-background px-2 py-1.5"
+              className="w-36 rounded-sm border border-border bg-background px-2 py-1.5"
             />
           </label>
-          <button onClick={onCancel} disabled={busy} className="rounded border border-border px-4 py-2 text-sm">
+          <button onClick={onCancel} disabled={busy} className="rounded-sm border border-border px-4 py-2 text-sm">
             Cancel
           </button>
           <button
             onClick={confirm}
             disabled={busy}
-            className="inline-flex items-center gap-2 rounded bg-foreground px-4 py-2 text-sm font-medium text-background disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-sm bg-foreground px-4 py-2 text-sm font-medium text-background disabled:opacity-60"
           >
             {busy && <LoaderCircle size={16} className="animate-spin" aria-hidden />}
             Confirm & import {result.count} rows

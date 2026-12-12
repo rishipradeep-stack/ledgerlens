@@ -22,7 +22,7 @@ export default function SmsImport({ onImported, onError }: Props) {
     <>
       <button
         onClick={() => setOpen(true)}
-        className="inline-flex items-center gap-1.5 rounded border border-border px-3 py-1.5 text-sm text-foreground"
+        className="inline-flex items-center gap-1.5 rounded-sm border border-border px-3 py-1.5 text-sm text-foreground"
       >
         <MessageSquareText size={16} aria-hidden /> Paste bank SMS
       </button>
@@ -101,7 +101,7 @@ function PasteDialog({
         if (!busy) onClose();
       }}
       aria-labelledby="sms-title"
-      className="m-auto w-[min(40rem,calc(100vw-2rem))] rounded-lg border border-border bg-background p-0 text-foreground"
+      className="m-auto w-[min(40rem,calc(100vw-2rem))]  border border-border bg-background p-0 text-foreground"
     >
       <form
         onSubmit={(e) => {
@@ -120,7 +120,7 @@ function PasteDialog({
               blank line. OTPs and offers are skipped.
             </p>
           </div>
-          <button type="button" onClick={onClose} disabled={busy} aria-label="Close" className="rounded p-1">
+          <button type="button" onClick={onClose} disabled={busy} aria-label="Close" className="rounded-sm p-1">
             <X size={18} aria-hidden />
           </button>
         </header>
@@ -135,7 +135,7 @@ function PasteDialog({
             maxLength={MAX_CHARS}
             rows={10}
             placeholder={EXAMPLE}
-            className="w-full rounded border border-border bg-background p-3 font-mono text-xs"
+            className="w-full rounded-sm border border-border bg-background p-3 font-mono text-xs"
           />
           {error && (
             <div role="alert" className="text-sm text-critical">
@@ -151,13 +151,13 @@ function PasteDialog({
           )}
         </div>
         <footer className="flex justify-end gap-3 border-t border-border p-4">
-          <button type="button" onClick={onClose} disabled={busy} className="rounded border border-border px-4 py-2 text-sm">
+          <button type="button" onClick={onClose} disabled={busy} className="rounded-sm border border-border px-4 py-2 text-sm">
             Cancel
           </button>
           <button
             type="submit"
             disabled={busy || !text.trim()}
-            className="inline-flex items-center gap-2 rounded bg-foreground px-4 py-2 text-sm font-medium text-background disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-sm bg-foreground px-4 py-2 text-sm font-medium text-background disabled:opacity-60"
           >
             {busy && <LoaderCircle size={16} className="animate-spin" aria-hidden />}
             Preview

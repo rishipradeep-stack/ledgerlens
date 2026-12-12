@@ -115,13 +115,13 @@ export default function UploadZone({ compact, onImported, onError }: Props) {
             input.current?.click();
           }}
           disabled={busy}
-          className="inline-flex items-center gap-1.5 rounded bg-foreground px-3 py-1.5 text-sm text-background disabled:opacity-60"
+          className="inline-flex items-center gap-1.5 rounded-sm bg-foreground px-3 py-1.5 text-sm text-background disabled:opacity-60"
         >
           {busy ? <LoaderCircle size={16} className="animate-spin" aria-hidden /> : <Upload size={16} aria-hidden />}
           Upload statement
         </button>
         {error && (
-          <div className="absolute right-0 z-10 mt-2 w-72 rounded border border-border bg-background p-3 shadow-sm">
+          <div className="absolute right-0 z-10 mt-2 w-72 rounded-sm border border-border bg-background p-3 shadow-sm">
             {errorText}
           </div>
         )}
@@ -146,7 +146,7 @@ export default function UploadZone({ compact, onImported, onError }: Props) {
           const file = e.dataTransfer.files[0];
           if (file) parse(file);
         }}
-        className={`flex h-full min-h-48 flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed p-6 text-center ${
+        className={`flex h-full min-h-48 flex-col items-center justify-center gap-3  border-2 border-dashed p-6 text-center ${
           dragging ? "border-foreground bg-background" : "border-border"
         }`}
       >
@@ -155,7 +155,7 @@ export default function UploadZone({ compact, onImported, onError }: Props) {
           {busy ? "Reading your statement…" : "Drop a statement here"}
           <span className="block text-sm text-muted">CSV or PDF, up to 5 MB. You see a preview before anything is saved.</span>
         </p>
-        <div className="flex w-full max-w-xs items-center gap-1.5 rounded border border-border bg-background px-2.5 py-1.5 text-left">
+        <div className="flex w-full max-w-xs items-center gap-1.5 rounded-sm border border-border bg-background px-2.5 py-1.5 text-left">
           <Lock size={14} className="shrink-0 text-muted" aria-hidden />
           <label className="sr-only" htmlFor={upfrontPasswordId}>
             PDF password (optional)
@@ -173,7 +173,7 @@ export default function UploadZone({ compact, onImported, onError }: Props) {
             type="button"
             onClick={() => setShowUpfrontPassword((v) => !v)}
             aria-label={showUpfrontPassword ? "Hide password" : "Show password"}
-            className="rounded p-0.5 text-muted hover:text-foreground"
+            className="rounded-sm p-0.5 text-muted hover:text-foreground"
           >
             {showUpfrontPassword ? <EyeOff size={14} aria-hidden /> : <Eye size={14} aria-hidden />}
           </button>
@@ -181,7 +181,7 @@ export default function UploadZone({ compact, onImported, onError }: Props) {
         <button
           onClick={() => input.current?.click()}
           disabled={busy}
-          className="rounded border border-border bg-background px-4 py-2 text-sm font-medium disabled:opacity-50"
+          className="rounded-sm border border-border bg-background px-4 py-2 text-sm font-medium disabled:opacity-50"
         >
           Choose a file
         </button>
@@ -225,7 +225,7 @@ function PasswordDialog({
         if (!busy) onCancel();
       }}
       aria-labelledby="pdf-unlock-title"
-      className="m-auto w-[min(28rem,calc(100vw-2rem))] rounded-lg border border-border bg-background p-0 text-foreground"
+      className="m-auto w-[min(28rem,calc(100vw-2rem))]  border border-border bg-background p-0 text-foreground"
     >
       <form
         onSubmit={(e) => {
@@ -241,7 +241,7 @@ function PasswordDialog({
             </h2>
             <p className="mt-0.5 break-all text-xs text-muted">{filename}</p>
           </div>
-          <button type="button" onClick={onCancel} disabled={busy} aria-label="Close" className="rounded p-1">
+          <button type="button" onClick={onCancel} disabled={busy} aria-label="Close" className="rounded-sm p-1">
             <X size={18} aria-hidden />
           </button>
         </header>
@@ -250,7 +250,7 @@ function PasswordDialog({
           <label htmlFor={inputId} className="sr-only">
             PDF password
           </label>
-          <div className="flex items-center gap-2 rounded border border-border bg-background px-3 py-2">
+          <div className="flex items-center gap-2 rounded-sm border border-border bg-background px-3 py-2">
             <input
               id={inputId}
               type={show ? "text" : "password"}
@@ -265,7 +265,7 @@ function PasswordDialog({
               type="button"
               onClick={() => setShow((v) => !v)}
               aria-label={show ? "Hide password" : "Show password"}
-              className="rounded p-0.5 text-muted hover:text-foreground"
+              className="rounded-sm p-0.5 text-muted hover:text-foreground"
             >
               {show ? <EyeOff size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
             </button>
@@ -277,13 +277,13 @@ function PasswordDialog({
           )}
         </div>
         <footer className="flex justify-end gap-3 border-t border-border p-4">
-          <button type="button" onClick={onCancel} disabled={busy} className="rounded border border-border px-4 py-2 text-sm">
+          <button type="button" onClick={onCancel} disabled={busy} className="rounded-sm border border-border px-4 py-2 text-sm">
             Cancel
           </button>
           <button
             type="submit"
             disabled={busy || !value}
-            className="inline-flex items-center gap-2 rounded bg-foreground px-4 py-2 text-sm font-medium text-background disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-sm bg-foreground px-4 py-2 text-sm font-medium text-background disabled:opacity-60"
           >
             {busy && <LoaderCircle size={16} className="animate-spin" aria-hidden />}
             Unlock & preview

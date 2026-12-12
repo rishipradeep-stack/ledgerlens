@@ -22,6 +22,8 @@ regex = '''https://[a-f0-9]{20,}@[a-z0-9.-]+\.ingest\.sentry\.io/\d+'''
 tags = ["key", "sentry"]
 
 [allowlist]
+# pgp_sym_encrypt option string, not a secret
+regexes = ['''cipher-algo=aes256[^']*''']
 paths = [
   '''^\.env\.example$''',
   '''^api/\.env\.example$''',

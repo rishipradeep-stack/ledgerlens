@@ -51,7 +51,8 @@ def require_admin(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
 def _client_ip(request: Request) -> str:
     forwarded = request.headers.get("x-forwarded-for", "")
     if forwarded:
-        return forwarded.split(",")[0].strip()
+        # the last entry is the one our proxy appended; earlier ones are whatever the client sent
+        return forwarded.split(",")[-1].strip()
     return request.client.host if request.client else "unknown"
 
 

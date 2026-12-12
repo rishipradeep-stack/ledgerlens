@@ -16,7 +16,6 @@ from fastapi.testclient import TestClient
 
 from app.auth import CurrentUser, get_current_user
 from app.cache import summary_cache
-from app.crypto import decrypt_field, encrypt_field
 from app.csv_safe import rows_to_safe_csv, sanitize_csv_cell
 from app.database import pooler_db_url
 from app.main import app
@@ -106,41 +105,6 @@ def test_sqli_in_transaction_search_is_neutralized(monkeypatch, sqli_payload):
         assert ";" not in captured["or"]
         assert "(" not in captured["or"]
         assert ")" not in captured["or"]
-
-
-@pytest.mark.parametrize("sqli_sql", [
-    "'; DROP TABLE transactions; --",
-    "SELECT * FROM transactions UNION SELECT id::text FROM auth.users",
-    "SELECT * FROM transactions; DROP TABLE statements",
-    "SELECT set_config('request.jwt.claims', '{\"sub\":\"victim\"}', true)",
-])
-def test_sqli_in_ask_is_rejected_with_422(monkeypatch, sqli_sql):
-    class FakeAskClient:
-        def table(self, _name):
-            return self
-
-        def select(self, *_a):
-            return self
-
-        def eq(self, *_a):
-            return self
-
-        def order(self, *_a, **_kw):
-            return self
-
-        def limit(self, *_a):
-            return self
-
-        def execute(self):
-            return SimpleNamespace(data=[])
-
-        def rpc(self, *_a):
-            pytest.fail("Unsafe SQL must be blocked before calling Postgres RPC")
-
-    from app.sql_guard import UnsafeQuery, check
-
-    with pytest.raises(UnsafeQuery):
-        check(sqli_sql)
 
 
 # 3. Path traversal & oversized uploads are rejected cleanly with 400 / 413.
@@ -268,7 +232,7 @@ def test_csv_export_endpoint_sanitizes_formulas(monkeypatch):
     assert rows_to_safe_csv([{"a": "=1+1"}], ["a"]).splitlines()[1] == "'=1+1"
 
 
-# 6. Auth coverage, secret hygiene, field crypto, pooler URL, pagination cap, Sentry scrubbing & request IDs.
+# 6. Auth coverage, secret hygiene, pooler URL, pagination cap, Sentry scrubbing & request IDs.
 def test_every_non_health_route_requires_auth():
     public = {"/health", "/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
     for route in app.routes:
@@ -288,13 +252,6 @@ def test_no_secret_keys_in_api_or_web_source():
                 text = path.read_text(encoding="utf-8")
                 assert "sb_secret_" not in text, f"Found sb_secret_ in {path}"
                 assert "SUPABASE_SERVICE_ROLE_KEY" not in text, f"Found SUPABASE_SERVICE_ROLE_KEY in {path}"
-
-
-def test_app_field_encryption_roundtrip(monkeypatch):
-    monkeypatch.setenv("FIELD_ENCRYPTION_KEY", "super-secret-enterprise-test-key-2026")
-    enc = encrypt_field("UPI/418293841/SWIGGY/OKICICI")
-    assert enc and enc.startswith("enc:v1:") and "SWIGGY" not in enc
-    assert decrypt_field(enc) == "UPI/418293841/SWIGGY/OKICICI"
 
 
 def test_pooler_db_url_rewrites_5432_to_6543():

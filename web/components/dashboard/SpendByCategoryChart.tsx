@@ -30,7 +30,7 @@ export default function SpendByCategoryChart({ transactions, selected, onSelect 
           <button
             onClick={() => onSelect(selected === c ? null : c)}
             aria-pressed={selected === c}
-            className={`inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 ${
+            className={`inline-flex items-center gap-1.5 rounded-sm px-1.5 py-0.5 ${
               selected === c ? "bg-border font-medium" : selected ? "opacity-50" : ""
             }`}
           >
