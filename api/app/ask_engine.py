@@ -7,7 +7,7 @@ known keyword). One unknown word and nothing is answered: guessing is how totals
 import calendar
 import difflib
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -161,6 +161,40 @@ def parse(question: str, merchants: list[str], ref: date) -> dict:
         "start": start, "end": end, "period": period, "merchants": named, "categories": categories,
         "ops": ops, "limit": limit, "assumed": assumed, "txn_type": "CREDIT" if income else "DEBIT",
     }
+
+
+def suggestions(merchants: list[str], ref: date) -> list[str]:
+    """Ready-made questions for the user's own data. Only ones parse() accepts are returned."""
+    top = [m for m, _ in Counter(merchants).most_common(30)]  # keeps the list short enough to scroll
+    asks = [
+        "How much did I spend this month?", "How much did I spend last month?", "What is my income?",
+        "Spending by category", "Spending by category last month", "Top 5 merchants", "Largest spend this month",
+        "How many transactions this month?", "Show all flagged anomalies",
+        *(f"How much did I spend on {c}?" for c in CATEGORIES if c != "Salary & Income"),
+        *(f"How much did I spend on {g}?" for g in ("groceries", "food delivery", "cab", "fuel")),
+        *(f"How much did I spend on {m}?" for m in top),
+        *(f"How many transactions at {m}?" for m in top),
+    ]
+
+    def understood(question: str) -> bool:
+        try:
+            parse(question, merchants, ref)
+        except NotUnderstood:
+            return False
+        return True
+
+    return [a for a in asks if understood(a)]
+
+
+def closest(question: str, options: list[str], n: int = 3) -> list[str]:
+    """The options sharing the most words with a question that wasn't understood, typos allowed."""
+    words = [w for w in _clean(question).split() if len(w) >= 3 and w not in FILLER]
+
+    def score(option: str) -> int:
+        theirs = _clean(option).split()
+        return sum(bool(difflib.get_close_matches(w, theirs, n=1, cutoff=0.75)) for w in words)
+
+    return sorted(options, key=score, reverse=True)[:n]  # stable: no match leaves the general ones first
 
 
 def answer(q: dict, rows: list[dict]) -> dict:

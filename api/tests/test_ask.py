@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from app.ask_engine import NotUnderstood, answer, inr, parse
+from app.ask_engine import NotUnderstood, answer, closest, inr, parse, suggestions
 
 REF = date(2026, 3, 27)
 
@@ -98,3 +98,18 @@ def test_spend_on_salary_is_not_income():
 
 def test_indian_grouping():
     assert inr(12345678.5) == "₹1,23,45,678.50"
+
+
+def test_suggestions_are_all_answerable():
+    offered = suggestions(MERCHANTS, REF)
+    assert "How much did I spend on Swiggy?" in offered
+    assert "How much did I spend on food delivery?" in offered
+    assert "How much did I spend on cab?" not in offered  # no cab merchant in this data
+    for question in offered:
+        parse(question, MERCHANTS, REF)
+
+
+def test_closest_suggestions_follow_the_question():
+    offered = suggestions(MERCHANTS, REF)
+    assert "How much did I spend on Swiggy?" in closest("why is swigy so costly", offered)
+    assert closest("tell me a joke", offered) == offered[:3]

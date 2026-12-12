@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -53,6 +53,12 @@ export default function AskPanel({
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<AskResult | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [instead, setInstead] = useState<string[]>([]); // offered when a question isn't understood
+  const [typeahead, setTypeahead] = useState<string[]>([]);
+
+  useEffect(() => {
+    api.askSuggestions().then(setTypeahead, () => {}); // the box works without them
+  }, [transactions]);
 
   const [kind, setKind] = useState(KINDS[0].ask);
   const [where, setWhere] = useState("");
@@ -66,11 +72,13 @@ export default function AskPanel({
     setQuestion(text);
     setBusy(true);
     setFailure(null);
+    setInstead([]);
     try {
       setResult(await api.ask(text));
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) return onAuthError(e);
       setFailure(e instanceof Error ? e.message : String(e));
+      setInstead((e instanceof ApiError && (e.detail as { suggestions?: string[] } | null)?.suggestions) || []);
     } finally {
       setBusy(false);
     }
@@ -101,9 +109,16 @@ export default function AskPanel({
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
           maxLength={300}
+          list="ask-suggestions"
+          autoComplete="off"
           placeholder="e.g. How much did I spend on Swiggy and Zomato in February?"
           className="min-w-0 flex-1 rounded-sm border border-border bg-background px-3 py-1.5"
         />
+        <datalist id="ask-suggestions">
+          {typeahead.map((s) => (
+            <option key={s} value={s} />
+          ))}
+        </datalist>
         <button
           type="submit"
           disabled={busy || question.trim().length < 3}
@@ -167,6 +182,16 @@ export default function AskPanel({
         {failure && (
           <div role="alert" className="mt-4 text-sm">
             <p className="text-critical">{failure}</p>
+            {instead.length > 0 && (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <span className="text-muted">Try one of these:</span>
+                {instead.map((s) => (
+                  <button key={s} onClick={() => ask(s)} disabled={busy} className="border border-border px-3 py-1 text-xs hover:text-foreground">
+                    {s}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
         {result && !failure && (

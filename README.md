@@ -255,7 +255,8 @@ All routes except `/health` need `Authorization: Bearer <Supabase access token>`
 | `DELETE` | `/api/me/data` | user | Deletes all your statements and transactions, with your corrections → `{statements_deleted, transactions_deleted}`. Your account stays |
 | `GET` | `/api/transactions` | user | Your transactions, newest first, as `{items, total, limit, offset}`. Filters: `limit`, `offset`, `category`, `txn_type`, `is_anomaly`, `start_date`, `end_date`, `search` |
 | `PATCH` | `/api/transactions/{txn_id}/category` | user | Body `{"category": "Food & Dining"}`. Stored as `user_corrected_category`; the model's guess is kept for retraining |
-| `POST` | `/api/ask` | user, 10/min | `{"question": "..."}` → `{question, answer, title, basis, chart_type, unit, rows}`. `422` with a `message` when the question is not fully understood |
+| `POST` | `/api/ask` | user, 10/min | `{"question": "..."}` → `{question, answer, title, basis, chart_type, unit, rows}`. `422` with a `message` and three `suggestions` when the question is not fully understood |
+| `GET` | `/api/ask/suggestions` | user | Questions the Ask box can answer about your own data, offered while you type |
 | `GET` | `/api/subscriptions` | user | Recurring charges in your debits, as `{subscriptions, monthly_total, annual_total, as_of}`. Each one has merchant, cadence, typical amount, monthly/annual cost, last and next expected charge |
 | `POST` | `/api/ml/predict` | user, 30/min | Runs the 3-tier cascade on up to 100 narrations (`{"transactions": [{"raw_narration": "...", "txn_type": "DEBIT"}]}`) without saving. Each result has `category`, `confidence` (`null` for LLM answers) and `source` (`rule`, `ml` or `llm`) |
 | `GET` | `/api/ml/model` | user | The current model: kind, macro F1 on unseen merchants, `random_split_f1` for comparison, `per_category_f1`, training rows, feedback rows, trained at |

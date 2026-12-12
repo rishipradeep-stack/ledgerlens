@@ -211,6 +211,10 @@ export const api = {
     });
   },
 
+  askSuggestions() {
+    return request<string[]>("/api/ask/suggestions");
+  },
+
   deleteMyData() {
     return request<{ statements_deleted: number; transactions_deleted: number }>("/api/me/data", { method: "DELETE" });
   },

@@ -216,6 +216,14 @@ def test_ask_answers_from_the_users_rows_only(alice):
 def test_ask_refuses_what_it_does_not_understand(alice):
     r = client.post("/api/ask", headers=alice, json={"question": "drop table transactions"})
     assert r.status_code == 422 and "won't guess" in r.json()["detail"]["message"]
+    assert len(r.json()["detail"]["suggestions"]) == 3
+
+
+def test_ask_suggestions_need_a_login_and_use_own_merchants(alice):
+    assert client.get("/api/ask/suggestions").status_code in (401, 403)
+    mine = client.get("/api/ask/suggestions", headers=alice).json()
+    theirs = client.get("/api/ask/suggestions", headers=_new_user()).json()
+    assert len(mine) > len(theirs)  # a new user gets the general questions only
 
 
 # --- Phase 8: bank SMS import, model transparency, delete my data ---
