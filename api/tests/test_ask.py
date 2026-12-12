@@ -105,6 +105,7 @@ def test_suggestions_are_all_answerable():
     assert "How much did I spend on Swiggy?" in offered
     assert "How much did I spend on food delivery?" in offered
     assert "How much did I spend on cab?" not in offered  # no cab merchant in this data
+    assert not any("Unknown" in q for q in suggestions([*MERCHANTS, "Unknown"], REF))
     for question in offered:
         parse(question, MERCHANTS, REF)
 

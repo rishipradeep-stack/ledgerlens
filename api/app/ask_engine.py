@@ -165,7 +165,7 @@ def parse(question: str, merchants: list[str], ref: date) -> dict:
 
 def suggestions(merchants: list[str], ref: date) -> list[str]:
     """Ready-made questions for the user's own data. Only ones parse() accepts are returned."""
-    top = [m for m, _ in Counter(merchants).most_common(30)]  # keeps the list short enough to scroll
+    top = [m for m, _ in Counter(m for m in merchants if m != "Unknown").most_common(30)]  # keeps the list short enough to scroll
     asks = [
         "How much did I spend this month?", "How much did I spend last month?", "What is my income?",
         "Spending by category", "Spending by category last month", "Top 5 merchants", "Largest spend this month",
